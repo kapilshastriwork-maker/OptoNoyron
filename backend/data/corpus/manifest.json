@@ -1,0 +1,154 @@
+{
+  "generated_at": "2026-12-12T17:45:12.449419+00:00",
+  "limit": 50,
+  "queries": {
+    "optogenetics": "optogenetics AND OPEN_ACCESS:Y AND HAS_FT:Y",
+    "chrmine_transcranial": "(ChRmine OR \"red-shifted channelrhodopsin\") AND transcranial AND OPEN_ACCESS:Y AND HAS_FT:Y",
+    "chrimsonr_retinal": "(ChrimsonR OR Chrimson) AND retinal AND OPEN_ACCESS:Y AND HAS_FT:Y",
+    "cortical_thermal_safety": "(cortex OR cortical OR brain) AND (\"thermal safety\" OR photothermal OR \"temperature rise\") AND optogenetics AND OPEN_ACCESS:Y AND HAS_FT:Y",
+    "human_interneurons": "(\"human cortex\" OR \"human cortical\") AND (parvalbumin OR somatostatin OR interneuron) AND OPEN_ACCESS:Y AND HAS_FT:Y"
+  },
+  "paper_count": 14,
+  "downloaded_count": 14,
+  "fallback_count": 0,
+  "failed": [
+    {
+      "pmcid": "PMC3793847",
+      "error": "full text unavailable"
+    },
+    {
+      "pmcid": "PMC3943671",
+      "error": "full text unavailable"
+    }
+  ],
+  "truncated": true,
+  "total_tokens": 401497,
+  "papers": [
+    {
+      "pmcid": "PMC4273436",
+      "title": "Mushroom body output neurons encode valence and guide memory-based action selection in Drosophila.",
+      "query": "chrimsonr_retinal",
+      "source": "europepmc",
+      "file": "PMC4273436.md",
+      "tokens": 35950,
+      "chars": 143456
+    },
+    {
+      "pmcid": "PMC10502142",
+      "title": "Endoplasmic reticulum stress: molecular mechanism and therapeutic targets.",
+      "query": "cortical_thermal_safety",
+      "source": "europepmc",
+      "file": "PMC10502142.md",
+      "tokens": 36460,
+      "chars": 158049
+    },
+    {
+      "pmcid": "PMC3817409",
+      "title": "Cerebral organoids model human brain development and microcephaly.",
+      "query": "human_interneurons",
+      "source": "europepmc",
+      "file": "PMC3817409.md",
+      "tokens": 16536,
+      "chars": 70202
+    },
+    {
+      "pmcid": "PMC4648295",
+      "title": "Hippocampal sharp wave-ripple: A cognitive biomarker for episodic memory and planning.",
+      "query": "optogenetics",
+      "source": "europepmc",
+      "file": "PMC4648295.md",
+      "tokens": 113046,
+      "chars": 495453
+    },
+    {
+      "pmcid": "PMC9995271",
+      "title": "Cardiogenic control of affective behavioural state.",
+      "query": "chrmine_transcranial",
+      "source": "europepmc",
+      "file": "PMC9995271.md",
+      "tokens": 20538,
+      "chars": 78792
+    },
+    {
+      "pmcid": "PMC4987137",
+      "title": "Dopaminergic neurons write and update memories with cell-type-specific rules.",
+      "query": "chrimsonr_retinal",
+      "source": "europepmc",
+      "file": "PMC4987137.md",
+      "tokens": 10426,
+      "chars": 43397
+    },
+    {
+      "pmcid": "PMC6996285",
+      "title": "Ultrasound Neuromodulation: A Review of Results, Mechanisms and Safety.",
+      "query": "cortical_thermal_safety",
+      "source": "europepmc",
+      "file": "PMC6996285.md",
+      "tokens": 19262,
+      "chars": 87816
+    },
+    {
+      "pmcid": "PMC6919571",
+      "title": "Conserved cell types with divergent features in human versus mouse cortex.",
+      "query": "human_interneurons",
+      "source": "europepmc",
+      "file": "PMC6919571.md",
+      "tokens": 26928,
+      "chars": 115055
+    },
+    {
+      "pmcid": "PMC10387374",
+      "title": "Cell-type-specific population dynamics of diverse reward computations.",
+      "query": "chrmine_transcranial",
+      "source": "europepmc",
+      "file": "PMC10387374.md",
+      "tokens": 18947,
+      "chars": 82036
+    },
+    {
+      "pmcid": "PMC6372282",
+      "title": "Offline impact of transcranial focused ultrasound on cortical activation in primates.",
+      "query": "cortical_thermal_safety",
+      "source": "europepmc",
+      "file": "PMC6372282.md",
+      "tokens": 19011,
+      "chars": 85968
+    },
+    {
+      "pmcid": "PMC5550281",
+      "title": "A connectome of a learning and memory center in the adult <i>Drosophila</i> brain.",
+      "query": "chrimsonr_retinal",
+      "source": "europepmc",
+      "file": "PMC5550281.md",
+      "tokens": 31481,
+      "chars": 120281
+    },
+    {
+      "pmcid": "PMC5476943",
+      "title": "Light in diagnosis, therapy and surgery.",
+      "query": "cortical_thermal_safety",
+      "source": "europepmc",
+      "file": "PMC5476943.md",
+      "tokens": 14265,
+      "chars": 69688
+    },
+    {
+      "pmcid": "PMC9522429",
+      "title": "Shedding light on neurons: optical approaches for neuromodulation.",
+      "query": "chrmine_transcranial",
+      "source": "europepmc",
+      "file": "PMC9522429.md",
+      "tokens": 19386,
+      "chars": 87422
+    },
+    {
+      "pmcid": "PMC5466371",
+      "title": "Next-generation probes, particles, and proteins for neural interfacing.",
+      "query": "cortical_thermal_safety",
+      "source": "europepmc",
+      "file": "PMC5466371.md",
+      "tokens": 19261,
+      "chars": 98157
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "run_id": "demo-20261212-095713",
+  "target_goal": "Maximize composite score with safe thermal load",
+  "iterations_requested": 2,
+  "iterations_completed": 2,
+  "status": "completed",
+  "started_at": "2026-12-12T09:57:13.093360+00:00",
+  "updated_at": "2026-12-12T09:57:20.480091+00:00",
+  "finished_at": "2026-12-12T09:57:20.479888+00:00",
+  "model": "subq-savant-1.4",
+  "master_prefix_tokens": 411201,
+  "baseline_score": 43.11,
+  "best_score": 49.96,
+  "best_iteration": 2,
+  "stop_requested": false,
+  "error": null
+}

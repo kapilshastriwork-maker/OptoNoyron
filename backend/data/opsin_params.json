@@ -1,0 +1,76 @@
+{
+  "meta": {
+    "description": "Literature-inspired biophysical parameters for common optogenetic actuators. 4-state photocycle: S1 ground -> S2 intermediate -> S3 open (conducting) -> S4 desensitized -> S1 recovery. Rates are per-channel ensemble rates in 1/s; k_act is normalized per mW/mm2 of effective irradiance.",
+    "source": "ChR2: Chlamydomonas reinhardtii channelrhodopsin-2 (lambda_max ~470 nm, E_rev ~0 mV; photocycle inspired by Nikolic et al. 2009 and Grossman et al. 2011). ChrimsonR: red-shifted ChR from Chlamydomonas noctigama. ChRmine: high-conductance red-shifted opsin. GtACR2: Guillardia theta anion channelrhodopsin (chloride, E_rev ~-65 mV). Values are approximations for simulation, not measured datasets."
+  },
+  "opsins": {
+    "ChR2": {
+      "kind": "excitatory",
+      "peak_wavelength_nm": 470,
+      "spectral_sigma_nm": 30,
+      "conductance_ns": 10.0,
+      "reversal_potential_mv": 0.0,
+      "desensitization_tau_ms": 120.0,
+      "recovery_tau_ms": 4000.0,
+      "rates": {
+        "k_act_per_mw_mm2": 2000.0,
+        "k23_per_s": 2000.0,
+        "k_close_per_s": 50.0,
+        "k_des_per_s": 8.0,
+        "k_rec_per_s": 0.25
+      },
+      "source": "ChR2 (C. reinhardtii), cation channel, E_rev ~0 mV."
+    },
+    "ChrimsonR": {
+      "kind": "excitatory",
+      "peak_wavelength_nm": 590,
+      "spectral_sigma_nm": 45,
+      "conductance_ns": 8.0,
+      "reversal_potential_mv": 0.0,
+      "desensitization_tau_ms": 250.0,
+      "recovery_tau_ms": 3000.0,
+      "rates": {
+        "k_act_per_mw_mm2": 1400.0,
+        "k23_per_s": 1500.0,
+        "k_close_per_s": 40.0,
+        "k_des_per_s": 4.0,
+        "k_rec_per_s": 0.33
+      },
+      "source": "ChrimsonR (red-shifted ChR), cation channel, E_rev ~0 mV."
+    },
+    "ChRmine": {
+      "kind": "excitatory",
+      "peak_wavelength_nm": 590,
+      "spectral_sigma_nm": 55,
+      "conductance_ns": 25.0,
+      "reversal_potential_mv": 0.0,
+      "desensitization_tau_ms": 90.0,
+      "recovery_tau_ms": 2500.0,
+      "rates": {
+        "k_act_per_mw_mm2": 3200.0,
+        "k23_per_s": 3000.0,
+        "k_close_per_s": 30.0,
+        "k_des_per_s": 11.0,
+        "k_rec_per_s": 0.4
+      },
+      "source": "ChRmine (high-conductance red-shifted ChR), cation channel, E_rev ~0 mV."
+    },
+    "GtACR2": {
+      "kind": "inhibitory",
+      "peak_wavelength_nm": 470,
+      "spectral_sigma_nm": 35,
+      "conductance_ns": 30.0,
+      "reversal_potential_mv": -65.0,
+      "desensitization_tau_ms": 25.0,
+      "recovery_tau_ms": 800.0,
+      "rates": {
+        "k_act_per_mw_mm2": 3000.0,
+        "k23_per_s": 4000.0,
+        "k_close_per_s": 80.0,
+        "k_des_per_s": 40.0,
+        "k_rec_per_s": 1.25
+      },
+      "source": "GtACR2 (G. theta anion channelrhodopsin), chloride channel, E_rev ~-65 mV."
+    }
+  }
+}

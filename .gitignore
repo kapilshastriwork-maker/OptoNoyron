@@ -1,0 +1,12 @@
+.env
+backend/.env
+**/.venv/
+**/__pycache__/
+frontend/node_modules/
+frontend/dist/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+backend/runs/*
+!backend/runs/demo-*/
+!backend/runs/featured-*/

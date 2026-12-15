@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+pydantic-settings
+sse-starlette
+openai
+numpy
+scipy
+brian2
+httpx
+tiktoken
+pytest

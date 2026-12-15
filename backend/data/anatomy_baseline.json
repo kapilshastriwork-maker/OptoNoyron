@@ -1,0 +1,307 @@
+{
+  "meta": {
+    "species": "human",
+    "description": "Human cortical tissue stack, optical properties and cell composition for transcranial optogenetics.",
+    "source": "Layer thicknesses from human cortical anatomy; cell-type ratios inspired by Allen Human Brain Atlas composition; optical coefficients approximated from diffuse-optics literature (absorption in 1/mm, scattering in 1/mm, anisotropy g)."
+  },
+  "wavelengths_nm": [
+    470,
+    590,
+    635,
+    808
+  ],
+  "layers": [
+    {
+      "name": "Scalp",
+      "thickness_mm": 3.0,
+      "perfusion_w_m3k": 30000.0,
+      "conductivity_w_mk": 0.37,
+      "optical": {
+        "470": {
+          "mu_a_mm": 0.06,
+          "mu_s_mm": 2.8,
+          "g": 0.9
+        },
+        "590": {
+          "mu_a_mm": 0.045,
+          "mu_s_mm": 2.3,
+          "g": 0.9
+        },
+        "635": {
+          "mu_a_mm": 0.035,
+          "mu_s_mm": 2.1,
+          "g": 0.9
+        },
+        "808": {
+          "mu_a_mm": 0.025,
+          "mu_s_mm": 1.8,
+          "g": 0.9
+        }
+      }
+    },
+    {
+      "name": "Skull",
+      "thickness_mm": 7.0,
+      "perfusion_w_m3k": 8000.0,
+      "conductivity_w_mk": 0.32,
+      "optical": {
+        "470": {
+          "mu_a_mm": 0.04,
+          "mu_s_mm": 2.2,
+          "g": 0.9
+        },
+        "590": {
+          "mu_a_mm": 0.03,
+          "mu_s_mm": 1.9,
+          "g": 0.9
+        },
+        "635": {
+          "mu_a_mm": 0.025,
+          "mu_s_mm": 1.7,
+          "g": 0.9
+        },
+        "808": {
+          "mu_a_mm": 0.02,
+          "mu_s_mm": 1.5,
+          "g": 0.9
+        }
+      }
+    },
+    {
+      "name": "CSF",
+      "thickness_mm": 1.0,
+      "perfusion_w_m3k": 5000.0,
+      "conductivity_w_mk": 0.6,
+      "optical": {
+        "470": {
+          "mu_a_mm": 0.005,
+          "mu_s_mm": 0.15,
+          "g": 0.95
+        },
+        "590": {
+          "mu_a_mm": 0.004,
+          "mu_s_mm": 0.12,
+          "g": 0.95
+        },
+        "635": {
+          "mu_a_mm": 0.003,
+          "mu_s_mm": 0.1,
+          "g": 0.95
+        },
+        "808": {
+          "mu_a_mm": 0.003,
+          "mu_s_mm": 0.1,
+          "g": 0.95
+        }
+      }
+    },
+    {
+      "name": "L1",
+      "thickness_mm": 0.2,
+      "perfusion_w_m3k": 40000.0,
+      "conductivity_w_mk": 0.51,
+      "optical": {
+        "470": {
+          "mu_a_mm": 0.06,
+          "mu_s_mm": 3.5,
+          "g": 0.9
+        },
+        "590": {
+          "mu_a_mm": 0.035,
+          "mu_s_mm": 3.0,
+          "g": 0.9
+        },
+        "635": {
+          "mu_a_mm": 0.025,
+          "mu_s_mm": 2.8,
+          "g": 0.9
+        },
+        "808": {
+          "mu_a_mm": 0.015,
+          "mu_s_mm": 2.2,
+          "g": 0.9
+        }
+      }
+    },
+    {
+      "name": "L2",
+      "thickness_mm": 0.3,
+      "perfusion_w_m3k": 40000.0,
+      "conductivity_w_mk": 0.51,
+      "optical": {
+        "470": {
+          "mu_a_mm": 0.06,
+          "mu_s_mm": 3.5,
+          "g": 0.9
+        },
+        "590": {
+          "mu_a_mm": 0.035,
+          "mu_s_mm": 3.0,
+          "g": 0.9
+        },
+        "635": {
+          "mu_a_mm": 0.025,
+          "mu_s_mm": 2.8,
+          "g": 0.9
+        },
+        "808": {
+          "mu_a_mm": 0.015,
+          "mu_s_mm": 2.2,
+          "g": 0.9
+        }
+      }
+    },
+    {
+      "name": "L3",
+      "thickness_mm": 0.5,
+      "perfusion_w_m3k": 40000.0,
+      "conductivity_w_mk": 0.51,
+      "optical": {
+        "470": {
+          "mu_a_mm": 0.06,
+          "mu_s_mm": 3.5,
+          "g": 0.9
+        },
+        "590": {
+          "mu_a_mm": 0.035,
+          "mu_s_mm": 3.0,
+          "g": 0.9
+        },
+        "635": {
+          "mu_a_mm": 0.025,
+          "mu_s_mm": 2.8,
+          "g": 0.9
+        },
+        "808": {
+          "mu_a_mm": 0.015,
+          "mu_s_mm": 2.2,
+          "g": 0.9
+        }
+      }
+    },
+    {
+      "name": "L4",
+      "thickness_mm": 0.4,
+      "perfusion_w_m3k": 40000.0,
+      "conductivity_w_mk": 0.51,
+      "optical": {
+        "470": {
+          "mu_a_mm": 0.06,
+          "mu_s_mm": 3.5,
+          "g": 0.9
+        },
+        "590": {
+          "mu_a_mm": 0.035,
+          "mu_s_mm": 3.0,
+          "g": 0.9
+        },
+        "635": {
+          "mu_a_mm": 0.025,
+          "mu_s_mm": 2.8,
+          "g": 0.9
+        },
+        "808": {
+          "mu_a_mm": 0.015,
+          "mu_s_mm": 2.2,
+          "g": 0.9
+        }
+      }
+    },
+    {
+      "name": "L5",
+      "thickness_mm": 0.5,
+      "perfusion_w_m3k": 40000.0,
+      "conductivity_w_mk": 0.51,
+      "optical": {
+        "470": {
+          "mu_a_mm": 0.06,
+          "mu_s_mm": 3.5,
+          "g": 0.9
+        },
+        "590": {
+          "mu_a_mm": 0.035,
+          "mu_s_mm": 3.0,
+          "g": 0.9
+        },
+        "635": {
+          "mu_a_mm": 0.025,
+          "mu_s_mm": 2.8,
+          "g": 0.9
+        },
+        "808": {
+          "mu_a_mm": 0.015,
+          "mu_s_mm": 2.2,
+          "g": 0.9
+        }
+      }
+    },
+    {
+      "name": "L6",
+      "thickness_mm": 0.6,
+      "perfusion_w_m3k": 40000.0,
+      "conductivity_w_mk": 0.51,
+      "optical": {
+        "470": {
+          "mu_a_mm": 0.06,
+          "mu_s_mm": 3.5,
+          "g": 0.9
+        },
+        "590": {
+          "mu_a_mm": 0.035,
+          "mu_s_mm": 3.0,
+          "g": 0.9
+        },
+        "635": {
+          "mu_a_mm": 0.025,
+          "mu_s_mm": 2.8,
+          "g": 0.9
+        },
+        "808": {
+          "mu_a_mm": 0.015,
+          "mu_s_mm": 2.2,
+          "g": 0.9
+        }
+      }
+    },
+    {
+      "name": "White Matter",
+      "thickness_mm": 10.0,
+      "perfusion_w_m3k": 15000.0,
+      "conductivity_w_mk": 0.48,
+      "optical": {
+        "470": {
+          "mu_a_mm": 0.04,
+          "mu_s_mm": 4.5,
+          "g": 0.85
+        },
+        "590": {
+          "mu_a_mm": 0.025,
+          "mu_s_mm": 4.0,
+          "g": 0.85
+        },
+        "635": {
+          "mu_a_mm": 0.02,
+          "mu_s_mm": 3.8,
+          "g": 0.85
+        },
+        "808": {
+          "mu_a_mm": 0.015,
+          "mu_s_mm": 3.2,
+          "g": 0.85
+        }
+      }
+    }
+  ],
+  "target_layer": "L5",
+  "target_depth_mm": 12.65,
+  "cell_ratios": {
+    "pyramidal": 0.7,
+    "pv": 0.2,
+    "sst": 0.1
+  },
+  "cell_counts_200": {
+    "pyramidal": 140,
+    "pv": 40,
+    "sst": 20
+  }
+}
