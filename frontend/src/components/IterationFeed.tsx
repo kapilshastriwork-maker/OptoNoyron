@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { KeyboardEvent, ReactElement } from "react";
 
 import type { IterationRecord, Metrics } from "../types";
@@ -11,99 +12,118 @@ interface IterationFeedProps {
   onExport: (iteration: number) => void;
 }
 
-function formatDelta(value: number, digits = 3): string {
-  const rounded = Number(value.toFixed(digits));
-  return `${rounded >= 0 ? "+" : ""}${rounded}`;
+function percent(value: number, digits = 1): string {
+  return `${(value * 100).toFixed(digits)}%`;
 }
 
-function MetricBadge({
-  label,
-  value,
-  delta,
-  tone,
-}: {
-  label: string;
-  value: string;
-  delta?: string;
-  tone?: string;
-}) {
+function formatCompact(value: number): string {
+  return Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1);
+}
+
+function fidelityTone(percentValue: number): string {
+  if (percentValue >= 80) return "text-emerald";
+  if (percentValue >= 50) return "text-amber";
+  return "text-crimson";
+}
+
+function ratioTone(percentValue: number): string {
+  if (percentValue <= 20) return "text-emerald";
+  if (percentValue <= 50) return "text-amber";
+  return "text-crimson";
+}
+
+function thermalTone(value: number): string {
+  return value > 1.0 ? "text-crimson" : "text-emerald";
+}
+
+function MetricBadge({ label, value, tone }: { label: string; value: string; tone: string }) {
   return (
     <span className="flex items-center gap-1 rounded border border-hairline bg-background px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
       <span className="text-muted">{label}</span>
-      <span className="text-foreground">{value}</span>
-      {delta && (
-        <span className={tone ?? "text-muted"}>{delta}</span>
-      )}
+      <span className={tone}>{value}</span>
     </span>
   );
 }
 
-function metricBadges(
-  metrics: Metrics,
-  baseline: Metrics | null,
-): ReactElement[] {
-  const delta = (current: number, reference: number | undefined) =>
-    reference === undefined ? undefined : formatDelta(current - reference);
-  const toneFor = (value: number | undefined, betterWhenHigher: boolean) => {
-    if (value === undefined || value === 0) return "text-muted";
-    const positive = value > 0;
-    const good = betterWhenHigher ? positive : !positive;
-    return good ? "text-emerald" : "text-crimson";
-  };
-  const fidelityDelta = delta(metrics.target_fidelity, baseline?.target_fidelity);
-  const thermalDelta = delta(metrics.peak_delta_t_c, baseline?.peak_delta_t_c);
-  const desensDelta = delta(
-    metrics.desensitization_ratio,
-    baseline?.desensitization_ratio,
-  );
-  const offTargetDelta = delta(
-    metrics.off_target_ratio,
-    baseline?.off_target_ratio,
-  );
-  const scoreDelta = delta(metrics.composite_score, baseline?.composite_score);
-
+function metricBadges(metrics: Metrics): ReactElement[] {
+  const fidelity = metrics.target_fidelity * 100;
+  const desens = metrics.desensitization_ratio * 100;
+  const offTarget = metrics.off_target_ratio * 100;
   return [
     <MetricBadge
       key="fidelity"
       label="Fid"
-      value={`${(metrics.target_fidelity * 100).toFixed(1)}%`}
-      delta={fidelityDelta}
-      tone={toneFor(fidelityDelta ? Number(fidelityDelta) : undefined, true)}
+      value={percent(metrics.target_fidelity)}
+      tone={fidelityTone(fidelity)}
     />,
     <MetricBadge
       key="thermal"
       label="ΔT"
       value={`${metrics.peak_delta_t_c.toFixed(2)}°C`}
-      delta={thermalDelta}
-      tone={toneFor(thermalDelta ? Number(thermalDelta) : undefined, false)}
+      tone={thermalTone(metrics.peak_delta_t_c)}
     />,
     <MetricBadge
       key="desens"
       label="Desens"
-      value={metrics.desensitization_ratio.toFixed(2)}
-      delta={desensDelta}
-      tone={toneFor(desensDelta ? Number(desensDelta) : undefined, false)}
+      value={percent(metrics.desensitization_ratio, 0)}
+      tone={ratioTone(desens)}
     />,
     <MetricBadge
       key="offtarget"
       label="Off-T"
-      value={metrics.off_target_ratio.toFixed(2)}
-      delta={offTargetDelta}
-      tone={toneFor(offTargetDelta ? Number(offTargetDelta) : undefined, false)}
-    />,
-    <MetricBadge
-      key="score"
-      label="Score Δ"
-      value={formatDelta(Number(scoreDelta ?? 0), 2)}
-      tone={
-        scoreDelta === undefined
-          ? "text-muted"
-          : Number(scoreDelta) >= 0
-            ? "text-emerald"
-            : "text-crimson"
-      }
+      value={percent(metrics.off_target_ratio, 0)}
+      tone={ratioTone(offTarget)}
     />,
   ];
+}
+
+function mutationChips(
+  record: IterationRecord,
+  reference: IterationRecord | null,
+): string[] {
+  const current = record.proposal;
+  const base = reference?.proposal;
+  if (!current || !base) return [];
+  const chips: string[] = [];
+  if (base.opsin !== current.opsin) {
+    chips.push(`Opsin ${base.opsin}→${current.opsin}`);
+  }
+  if (base.wavelength_nm !== current.wavelength_nm) {
+    chips.push(`λ ${base.wavelength_nm}→${current.wavelength_nm}`);
+  }
+  if (base.pulse_pattern !== current.pulse_pattern) {
+    chips.push(`Waveform ${base.pulse_pattern}→${current.pulse_pattern}`);
+  }
+  if (base.fiber_radius_mm !== current.fiber_radius_mm) {
+    chips.push(
+      `Beam ${base.fiber_radius_mm.toFixed(2)}→${current.fiber_radius_mm.toFixed(2)} mm`,
+    );
+  }
+  if (base.power_mw !== current.power_mw) {
+    chips.push(
+      `Power ${base.power_mw.toFixed(0)}→${current.power_mw.toFixed(0)} mW`,
+    );
+  }
+  if (base.frequency_hz !== current.frequency_hz) {
+    chips.push(
+      `${formatCompact(base.frequency_hz)}→${formatCompact(current.frequency_hz)} Hz`,
+    );
+  }
+  if (base.duty_cycle !== current.duty_cycle) {
+    chips.push(
+      `Duty ${formatCompact(base.duty_cycle * 100)}→${formatCompact(current.duty_cycle * 100)}%`,
+    );
+  }
+  if (base.target_cell_type !== current.target_cell_type) {
+    chips.push(`Target ${base.target_cell_type}→${current.target_cell_type}`);
+  }
+  return chips;
+}
+
+function scoreDeltaTone(delta: number): string {
+  if (delta > 0) return "border-emerald/40 bg-emerald/10 text-emerald";
+  if (delta < 0) return "border-crimson/40 bg-crimson/10 text-crimson";
+  return "border-hairline bg-background text-muted";
 }
 
 export default function IterationFeed({
@@ -113,8 +133,16 @@ export default function IterationFeed({
   activeStep,
   onExport,
 }: IterationFeedProps) {
-  const baselineMetrics =
-    iterations.find((record) => record.iteration === 0)?.metrics ?? null;
+  const cardRefs = useRef(new Map<number, HTMLDivElement>());
+  const lastSelectionRef = useRef(selectedIteration);
+
+  useEffect(() => {
+    if (lastSelectionRef.current === selectedIteration) return;
+    lastSelectionRef.current = selectedIteration;
+    cardRefs.current
+      .get(selectedIteration)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selectedIteration]);
 
   return (
     <section className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-panel p-4">
@@ -143,11 +171,24 @@ export default function IterationFeed({
         </div>
       ) : (
         <div className="flex max-h-[560px] flex-col gap-2 overflow-y-auto pr-1">
-          {iterations.map((record) => {
+          {iterations.map((record, index) => {
             const selected = record.iteration === selectedIteration;
             const isError = record.status === "error";
+            const isBaseline = record.iteration === 0;
             const proposal = record.proposal;
             const metrics = record.metrics;
+            const reference =
+              iterations
+                .slice(0, index)
+                .reverse()
+                .find((item) => item.metrics !== null) ??
+              iterations.find((item) => item.iteration === 0) ??
+              null;
+            const mutations = mutationChips(record, reference);
+            const scoreDelta =
+              metrics && reference?.metrics
+                ? metrics.composite_score - reference.metrics.composite_score
+                : null;
             const wavelengthColor = proposal
               ? (WAVELENGTH_COLORS[proposal.wavelength_nm] ?? "#8B9BB4")
               : "#8B9BB4";
@@ -166,6 +207,13 @@ export default function IterationFeed({
             return (
               <div
                 key={record.iteration}
+                ref={(element) => {
+                  if (element) {
+                    cardRefs.current.set(record.iteration, element);
+                  } else {
+                    cardRefs.current.delete(record.iteration);
+                  }
+                }}
                 role="button"
                 tabIndex={0}
                 aria-pressed={selected}
@@ -173,7 +221,7 @@ export default function IterationFeed({
                 onKeyDown={handleKey}
                 className={`flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 transition-colors ${
                   selected
-                    ? "border-optic/60 bg-optic/5"
+                    ? "border-optic/70 bg-optic/10 ring-1 ring-optic/30"
                     : "border-hairline bg-background/40 hover:bg-background"
                 }`}
               >
@@ -196,13 +244,41 @@ export default function IterationFeed({
                     {proposal?.hypothesis_title ??
                       (isError ? "Iteration failed" : "Untitled hypothesis")}
                   </h3>
+                  {selected && (
+                    <span className="shrink-0 rounded-full border border-optic/50 bg-optic/10 px-2 py-0.5 font-mono text-[9px] uppercase tracking-widest text-optic">
+                      Inspecting
+                    </span>
+                  )}
                   {proposal && (
                     <span
                       className="shrink-0 rounded-full border border-hairline px-2 py-0.5 font-mono text-[10px]"
                       style={{ color: wavelengthColor }}
                     >
-                      {proposal.opsin} · {proposal.wavelength_nm} nm ·{" "}
-                      {proposal.pulse_pattern}
+                      {proposal.opsin} · {proposal.wavelength_nm} nm
+                    </span>
+                  )}
+                  {(record.branches?.length ?? 0) > 1 && (
+                    <span
+                      className="shrink-0 rounded-full border border-hairline bg-background px-2 py-0.5 font-mono text-[9px] text-muted"
+                      title="Savant explored multiple branches; the highest-scoring branch is shown"
+                    >
+                      {record.branches?.length} branches tested
+                    </span>
+                  )}
+                  {metrics && (
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] tabular-nums ${scoreDeltaTone(
+                        scoreDelta ?? 0,
+                      )}`}
+                      title={
+                        scoreDelta === null
+                          ? "Composite score"
+                          : "Composite score delta vs previous scored iteration"
+                      }
+                    >
+                      {metrics.composite_score.toFixed(2)}
+                      {scoreDelta !== null &&
+                        ` (${scoreDelta >= 0 ? "+" : ""}${scoreDelta.toFixed(2)})`}
                     </span>
                   )}
                   {record.repair_used && (
@@ -213,9 +289,27 @@ export default function IterationFeed({
                 </div>
 
                 {proposal?.hypothesis_rationale && (
-                  <p className="line-clamp-3 text-[11px] leading-relaxed text-muted">
+                  <p className="line-clamp-2 text-[11px] leading-relaxed text-muted">
                     {proposal.hypothesis_rationale}
                   </p>
+                )}
+
+                {!isBaseline && mutations.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {mutations.slice(0, 5).map((chip) => (
+                      <span
+                        key={chip}
+                        className="rounded-full border border-hairline bg-background px-2 py-0.5 font-mono text-[9px] tabular-nums text-muted"
+                      >
+                        {chip}
+                      </span>
+                    ))}
+                    {mutations.length > 5 && (
+                      <span className="font-mono text-[9px] text-muted">
+                        +{mutations.length - 5} more
+                      </span>
+                    )}
+                  </div>
                 )}
 
                 {isError && record.error && (
@@ -226,7 +320,7 @@ export default function IterationFeed({
 
                 {(metrics || !isError) && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {metrics && metricBadges(metrics, baselineMetrics)}
+                    {metrics && metricBadges(metrics)}
                     {!isError && (
                       <button
                         type="button"

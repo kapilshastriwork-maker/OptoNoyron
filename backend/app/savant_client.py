@@ -87,14 +87,41 @@ def _usage(response: Any) -> dict[str, int]:
     usage = getattr(response, "usage", None)
     prompt_details = getattr(usage, "prompt_tokens_details", None)
     completion_details = getattr(usage, "completion_tokens_details", None)
+    cached = (
+        getattr(prompt_details, "cached_tokens", 0)
+        or getattr(usage, "prompt_cache_hit_tokens", 0)
+        or getattr(usage, "cache_read_input_tokens", 0)
+        or 0
+    )
     return {
         "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
-        "cached_tokens": int(getattr(prompt_details, "cached_tokens", 0) or 0),
+        "cached_tokens": int(cached),
         "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
         "reasoning_tokens": int(
             getattr(completion_details, "reasoning_tokens", 0) or 0
         ),
     }
+
+
+def _usage_raw(response: Any) -> dict[str, Any]:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return {}
+    dump = getattr(usage, "model_dump", None)
+    if callable(dump):
+        try:
+            payload = dump()
+        except Exception:
+            return {}
+        if isinstance(payload, dict):
+            return {str(key): value for key, value in payload.items()}
+        return {}
+    attributes = getattr(usage, "__dict__", None)
+    if isinstance(attributes, dict):
+        return {
+            key: value for key, value in attributes.items() if not key.startswith("_")
+        }
+    return {}
 
 
 TRANSIENT_ERRORS = (
@@ -104,6 +131,29 @@ TRANSIENT_ERRORS = (
     openai.InternalServerError,
 )
 
+_CACHE_KEY_SUPPORTED = True
+
+
+def _create_completion(
+    active_client: OpenAI,
+    messages: list[ChatCompletionMessageParam],
+    cache_key: str | None,
+) -> Any:
+    global _CACHE_KEY_SUPPORTED
+    kwargs: dict[str, Any] = {
+        "model": settings.model_id,
+        "messages": messages,
+        "reasoning_effort": "high",
+    }
+    if cache_key and _CACHE_KEY_SUPPORTED:
+        try:
+            return active_client.chat.completions.create(
+                **kwargs, extra_body={"prompt_cache_key": cache_key}
+            )
+        except openai.BadRequestError:
+            _CACHE_KEY_SUPPORTED = False
+    return active_client.chat.completions.create(**kwargs)
+
 
 def query_savant(
     prompt: str,
@@ -111,6 +161,7 @@ def query_savant(
     context: str | None = None,
     system_prompt: str | None = None,
     client: OpenAI | None = None,
+    cache_key: str | None = None,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     backoff_s: float = DEFAULT_BACKOFF_S,
     sleep: Callable[[float], None] = time.sleep,
@@ -127,11 +178,7 @@ def query_savant(
     last_error: Exception | None = None
     for attempt in range(max_attempts):
         try:
-            response = active_client.chat.completions.create(
-                model=settings.model_id,
-                messages=messages,
-                reasoning_effort="high",
-            )
+            response = _create_completion(active_client, messages, cache_key)
         except TRANSIENT_ERRORS as error:
             last_error = error
             if attempt + 1 < max_attempts:
@@ -146,6 +193,7 @@ def query_savant(
             "data": extract_json(content),
             "reasoning": reasoning,
             "usage": _usage(response),
+            "usage_raw": _usage_raw(response),
             "model": getattr(response, "model", settings.model_id),
         }
 

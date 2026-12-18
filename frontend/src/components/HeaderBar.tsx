@@ -117,10 +117,12 @@ interface HeaderBarProps {
   selectedRunId: string | null;
   challengeId: string;
   iterations: number;
+  robustnessMode: boolean;
   running: boolean;
   activeStep: string | null;
   onChallengeChange: (id: string) => void;
   onIterationsChange: (iterations: number) => void;
+  onRobustnessChange: (value: boolean) => void;
   onRunSelect: (runId: string | null) => void;
   onStart: () => void;
   onStop: () => void;
@@ -137,10 +139,12 @@ export default function HeaderBar({
   selectedRunId,
   challengeId,
   iterations,
+  robustnessMode,
   running,
   activeStep,
   onChallengeChange,
   onIterationsChange,
+  onRobustnessChange,
   onRunSelect,
   onStart,
   onStop,
@@ -225,7 +229,11 @@ export default function HeaderBar({
           <select
             value={challengeId}
             onChange={(event) => onChallengeChange(event.target.value)}
-            className={`${selectClass} w-full sm:w-64`}
+            className={`${selectClass} w-full sm:w-[26rem]`}
+            title={
+              TARGET_CHALLENGES.find((challenge) => challenge.id === challengeId)
+                ?.label
+            }
             disabled={running}
           >
             {TARGET_CHALLENGES.map((challenge) => (
@@ -252,7 +260,21 @@ export default function HeaderBar({
           </select>
         </label>
 
-        <label className="flex min-w-0 flex-1 basis-56 flex-col gap-1 text-[10px] uppercase tracking-[0.14em] text-muted sm:flex-none sm:basis-auto">
+        <label
+          className="flex h-[30px] cursor-pointer items-center gap-1.5 rounded-md border border-hairline bg-background px-2.5 text-[11px] text-muted"
+          title="Rank branches by worst-case cohort robustness instead of the reference head"
+        >
+          <input
+            type="checkbox"
+            checked={robustnessMode}
+            onChange={(event) => onRobustnessChange(event.target.checked)}
+            className="accent-optic"
+            disabled={running}
+          />
+          Worst-case cohort
+        </label>
+
+        <label className="flex min-w-0 flex-1 basis-56 flex-col gap-1 text-[10px] uppercase tracking-[0.14em] text-muted">
           Saved Runs
           <select
             value={selectedRunId ?? ""}
@@ -284,7 +306,7 @@ export default function HeaderBar({
           className="flex h-[30px] items-center gap-1.5 rounded-md border border-hairline bg-background px-3 text-xs text-muted transition-colors hover:border-optic/50 hover:text-optic disabled:cursor-not-allowed disabled:opacity-50"
         >
           <DownloadIcon />
-          Export
+          Export Run
         </button>
 
         <button
@@ -312,7 +334,10 @@ export default function HeaderBar({
         </button>
 
         {running && (
-          <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted">
+          <span
+            className="flex min-w-0 basis-full items-center gap-1.5 rounded-full border border-hairline bg-background px-2.5 py-1 text-[10px] text-muted xl:max-w-[18rem] xl:basis-auto"
+            title={activeStep ?? "Discovery loop running"}
+          >
             <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-optic" />
             <span className="truncate">
               {activeStep ?? "Discovery loop running"}

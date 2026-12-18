@@ -266,3 +266,211 @@ def test_stop_event_halts_between_iterations(tmp_path: Path) -> None:
     )
     assert meta["stop_requested"] is True
     assert meta["status"] == "stopped"
+
+
+def test_three_branch_promotion(tmp_path: Path) -> None:
+    branches = {
+        "branches": [
+            _proposal(
+                hypothesis_title="Branch A",
+                power_mw=40,
+                strategy="refine_best",
+            ),
+            _proposal(
+                hypothesis_title="Branch B",
+                opsin="ChrimsonR",
+                wavelength_nm=590,
+                pulse_pattern="dual_color_recovery",
+                secondary_recovery_pulse=True,
+                strategy="temporal_or_dual_color",
+            ),
+            _proposal(
+                hypothesis_title="Branch C",
+                opsin="ChRmine",
+                wavelength_nm=635,
+                power_mw=80,
+                strategy="alt_opsin_or_beam",
+            ),
+        ]
+    }
+    fake = FakeSavant([_response(branches)])
+    engine = LoopEngine(
+        "branchrun001", iterations=1, runs_dir=tmp_path, savant_fn=fake
+    )
+    asyncio.run(engine.run())
+
+    record = json.loads(
+        (tmp_path / "branchrun001" / "iter_01.json").read_text(encoding="utf-8")
+    )
+    assert len(record["branches"]) == 3
+    assert [branch["branch_id"] for branch in record["branches"]] == [
+        "A",
+        "B",
+        "C",
+    ]
+    assert [branch["strategy"] for branch in record["branches"]] == [
+        "refine_best",
+        "temporal_or_dual_color",
+        "alt_opsin_or_beam",
+    ]
+    scores = [branch["score"] for branch in record["branches"]]
+    assert record["metrics"]["composite_score"] == max(scores)
+    assert record["branch_id"] == record["branches"][scores.index(max(scores))][
+        "branch_id"
+    ]
+    assert all(branch["post_mortem"] for branch in record["branches"])
+
+
+def test_duplicate_branches_are_skipped(tmp_path: Path) -> None:
+    same = _proposal()
+    fake = FakeSavant(
+        [_response({"branches": [same, dict(same), {**same, "power_mw": 70}]})]
+    )
+    engine = LoopEngine(
+        "duprun000001", iterations=1, runs_dir=tmp_path, savant_fn=fake
+    )
+    asyncio.run(engine.run())
+
+    record = json.loads(
+        (tmp_path / "duprun000001" / "iter_01.json").read_text(encoding="utf-8")
+    )
+    statuses = [branch["status"] for branch in record["branches"]]
+    assert statuses.count("duplicate") == 1
+    assert statuses.count("ok") == 2
+
+
+def test_post_mortem_and_prefix_hash_persisted(tmp_path: Path) -> None:
+    fake = FakeSavant([_response(_proposal())])
+    engine = LoopEngine(
+        "hashrun00001", iterations=1, runs_dir=tmp_path, savant_fn=fake
+    )
+    asyncio.run(engine.run())
+
+    record = json.loads(
+        (tmp_path / "hashrun00001" / "iter_01.json").read_text(encoding="utf-8")
+    )
+    assert set(record["post_mortem"]) == {
+        "optical",
+        "thermal",
+        "off_target",
+        "desensitization",
+    }
+    assert record["post_mortem"]["optical"]["surface_fluence_mw_mm2"] > 0
+    assert len(record["master_prefix_sha256"]) == 64
+    meta = json.loads(
+        (tmp_path / "hashrun00001" / "meta.json").read_text(encoding="utf-8")
+    )
+    assert meta["master_prefix_sha256"] == record["master_prefix_sha256"]
+
+
+def test_stagnation_detection() -> None:
+    engine = LoopEngine(
+        "stagnation01",
+        iterations=1,
+        runs_dir=Path("unused"),
+        savant_fn=lambda *args, **kwargs: {},
+    )
+    engine.trace = [
+        {
+            "winner": {
+                "metrics": {
+                    "composite_score": 60.0,
+                    "off_target_ratio": 0.5,
+                    "desensitization_ratio": 0.3,
+                }
+            }
+        },
+        {
+            "winner": {
+                "metrics": {
+                    "composite_score": 60.4,
+                    "off_target_ratio": 0.5,
+                    "desensitization_ratio": 0.3,
+                }
+            }
+        },
+    ]
+    stagnant, details = engine._stagnation_state()
+    assert stagnant is True
+    assert details["score_gain"] == 0.4
+
+    engine.trace = [
+        {
+            "winner": {
+                "metrics": {
+                    "composite_score": 50.0,
+                    "off_target_ratio": 0.5,
+                    "desensitization_ratio": 0.3,
+                }
+            }
+        },
+        {
+            "winner": {
+                "metrics": {
+                    "composite_score": 55.0,
+                    "off_target_ratio": 0.4,
+                    "desensitization_ratio": 0.2,
+                }
+            }
+        },
+    ]
+    stagnant, _ = engine._stagnation_state()
+    assert stagnant is False
+
+
+def test_anti_stagnation_prompt_appended() -> None:
+    engine = LoopEngine(
+        "promptrun0001",
+        iterations=3,
+        runs_dir=Path("unused"),
+        savant_fn=lambda *args, **kwargs: {},
+    )
+    engine.baseline_score = 43.11
+    engine.stagnation = True
+    engine.stagnation_details = {"score_gain": 0.4}
+    prompt = engine._build_prompt(2)
+    assert "ANTI-STAGNATION MODE" in prompt
+    assert prompt.index("ANTI-STAGNATION") > prompt.index("Uncompressed trace")
+
+    engine.stagnation = False
+    assert "ANTI-STAGNATION MODE" not in engine._build_prompt(2)
+
+
+def test_robust_score_formula() -> None:
+    from app.loop_engine import _robust_score
+
+    assert (
+        _robust_score(70.0, {"pass_fraction": 1.0, "worst_case_delta_t_c": 1.0})
+        == 70.0
+    )
+    assert (
+        _robust_score(70.0, {"pass_fraction": 0.0, "worst_case_delta_t_c": 2.0})
+        == 23.0
+    )
+    assert (
+        _robust_score(70.0, {"pass_fraction": 0.0, "worst_case_delta_t_c": 0.5})
+        == 28.0
+    )
+
+
+def test_robustness_mode_recorded_in_meta(tmp_path: Path) -> None:
+    fake = FakeSavant([_response(_proposal())])
+    engine = LoopEngine(
+        "robustrun001",
+        iterations=1,
+        runs_dir=tmp_path,
+        savant_fn=fake,
+        robustness_mode=True,
+    )
+    asyncio.run(engine.run())
+    meta = json.loads(
+        (tmp_path / "robustrun001" / "meta.json").read_text(encoding="utf-8")
+    )
+    record = json.loads(
+        (tmp_path / "robustrun001" / "iter_01.json").read_text(encoding="utf-8")
+    )
+    assert meta["robustness_mode"] is True
+    assert record["robust_score"] is not None
+
+    engine.robustness_mode = True
+    assert "ROBUSTNESS MODE" in engine._build_prompt(2)

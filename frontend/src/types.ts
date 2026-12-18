@@ -94,6 +94,8 @@ export interface FluenceGrid {
 export interface DepthProfile {
   depth_mm: number[];
   fluence_mw_mm2: number[];
+  delta_t_c?: number[];
+  activation_threshold_mw_mm2?: number;
 }
 
 export interface Visualization {
@@ -107,6 +109,55 @@ export interface Visualization {
   depth_profile: DepthProfile;
 }
 
+export interface CohortPatient {
+  id: string;
+  label: string;
+  target_depth_mm: number;
+  radial_offset_mm: number;
+  target_irradiance_mw_mm2: number;
+  peak_delta_t_c: number;
+  peak_open_probability: number;
+  fidelity: number;
+  safe: boolean;
+  effective: boolean;
+  status: string;
+}
+
+export interface CohortReport {
+  pass_count: number;
+  pass_fraction: number;
+  pass_rate: string;
+  worst_case_delta_t_c: number;
+  min_fidelity: number;
+  fidelity_basis: string;
+  effective_fidelity_threshold: number;
+  safe_delta_t_limit_c: number;
+  runtime_s: number;
+  patients: CohortPatient[];
+}
+
+export interface HardwareSafety {
+  surface_irradiance_mw_mm2: number;
+  surface_irradiance_w_cm2: number;
+  pulse_energy_density_mj_cm2: number;
+  average_irradiance_w_cm2: number;
+  wavelength_correction_ca: number;
+  mpe_cw_w_cm2: number;
+  mpe_pulse_mj_cm2: number;
+  mpe_train_mj_cm2: number;
+  peak_exposure_ratio: number;
+  pulse_exposure_ratio: number;
+  average_exposure_ratio: number;
+  train_exposure_ratio: number;
+  worst_exposure_ratio: number;
+  margin_factor: number;
+  status: string;
+  standard: string;
+  commercial_wavelength_nm: number;
+  commercial_wavelength_exact: boolean;
+  commercial_wavelengths_available_nm: number[];
+}
+
 export interface SimulationResult {
   protocol: ProtocolParams;
   metrics: Metrics;
@@ -116,6 +167,8 @@ export interface SimulationResult {
   depth_profile: DepthProfile;
   cell_counts: Record<CellType, number>;
   runtime_s: number;
+  cohort: CohortReport;
+  hardware_safety: HardwareSafety;
 }
 
 export interface TokenUsage {
@@ -133,6 +186,18 @@ export interface Diagnostics {
   peak_delta_t_c: number;
   desensitization_ratio: number;
   off_target_ratio: number;
+}
+
+export interface BranchSummary {
+  branch_id: string;
+  strategy: string;
+  status: string;
+  proposal?: ProtocolProposal | null;
+  clamped_fields?: string[];
+  metrics?: Metrics | null;
+  post_mortem?: Record<string, unknown> | null;
+  score?: number | null;
+  error?: string | null;
 }
 
 export interface IterationRecord {
@@ -153,6 +218,10 @@ export interface IterationRecord {
   repair_used: boolean;
   error: string | null;
   visualization: Visualization | null;
+  branches?: BranchSummary[];
+  cohort?: CohortReport | null;
+  hardware_safety?: HardwareSafety | null;
+  robust_score?: number | null;
 }
 
 export interface RunMeta {

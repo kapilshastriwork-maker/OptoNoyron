@@ -67,11 +67,16 @@ export function getRun(runId: string): Promise<RunDetail> {
 export function startLoop(
   iterations: number,
   targetGoal: string,
+  robustnessMode: boolean,
 ): Promise<LoopStartResponse> {
   return request<LoopStartResponse>("/api/loop/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ iterations, target_goal: targetGoal }),
+    body: JSON.stringify({
+      iterations,
+      target_goal: targetGoal,
+      robustness_mode: robustnessMode,
+    }),
   });
 }
 

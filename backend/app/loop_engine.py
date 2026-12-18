@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import threading
@@ -27,6 +28,12 @@ DEFAULT_TARGET_GOAL = (
 CELL_TYPE_CHOICES = ("pyramidal", "pv", "sst")
 OPSIN_CHOICES = ("ChR2", "ChrimsonR", "ChRmine", "GtACR2")
 PATTERN_CHOICES = ("square", "ramp", "chirped_burst", "dual_color_recovery")
+BRANCH_STRATEGIES = (
+    "refine_best",
+    "temporal_or_dual_color",
+    "alt_opsin_or_beam",
+)
+MAX_BRANCHES = len(BRANCH_STRATEGIES)
 
 _SUPPORTED_WAVELENGTHS: tuple[int, ...] = tuple(
     sorted(int(value) for value in load_anatomy()["wavelengths_nm"])
@@ -38,32 +45,49 @@ _SIM_LOCK = threading.Lock()
 
 PROPOSAL_SYSTEM_PROMPT = """You are SubQ Savant operating inside OptoLoop, an autonomous
 closed-loop optogenetics engine that iterates Hypothesis -> Simulation -> Evaluation.
-Given the full uncompressed trace of previous attempts, propose the next protocol.
+Given the full uncompressed trace of previous attempts (winner and dead ends), propose
+three genuinely distinct candidate protocols.
 
 Respond with a single JSON object and no surrounding prose or markdown fences:
 {
-  "hypothesis_title": string,
-  "hypothesis_rationale": string,
-  "target_cell_type": "pyramidal" | "pv" | "sst",
-  "target_depth_mm": number,
-  "opsin": "ChR2" | "ChrimsonR" | "ChRmine" | "GtACR2",
-  "wavelength_nm": number,
-  "power_mw": number,
-  "fiber_radius_mm": number,
-  "pulse_pattern": "square" | "ramp" | "chirped_burst" | "dual_color_recovery",
-  "frequency_hz": number,
-  "duty_cycle": number,
-  "duration_ms": number,
-  "secondary_recovery_pulse": boolean | number
+  "branches": [
+    {
+      "strategy": "refine_best" | "temporal_or_dual_color" | "alt_opsin_or_beam",
+      "hypothesis_title": string,
+      "hypothesis_rationale": string,
+      "target_cell_type": "pyramidal" | "pv" | "sst",
+      "target_depth_mm": number,
+      "opsin": "ChR2" | "ChrimsonR" | "ChRmine" | "GtACR2",
+      "wavelength_nm": number,
+      "power_mw": number,
+      "fiber_radius_mm": number,
+      "pulse_pattern": "square" | "ramp" | "chirped_burst" | "dual_color_recovery",
+      "frequency_hz": number,
+      "duty_cycle": number,
+      "duration_ms": number,
+      "secondary_recovery_pulse": boolean | number
+    }
+  ]
 }
 
 Rules:
+- Exactly 3 branches: A = refine_best, B = temporal_or_dual_color, C = alt_opsin_or_beam.
 - Optimize the 0-100 composite score while respecting human thermal safety.
 - Supported wavelengths are 470, 590, 635 and 808 nm; other values are snapped.
-- duty_cycle must be in [0.02, 0.9], power_mw in [1, 200], duration_ms in [150, 1000].
-- Consider red-shifted opsins for depth, pulse patterns for desensitization,
-  and off-target activation of non-target cell populations.
+- duty_cycle in [0.02, 0.9], power_mw in [1, 200], duration_ms in [150, 1000].
+- Use the post-mortem diagnostics: optical depth losses, thermal hotspot location,
+  off-target attribution and desensitization.
 - Return only JSON."""
+
+ANTI_STAGNATION_PROMPT = """ANTI-STAGNATION MODE (score gain over the last 2 iterations: {gain:+.2f} points):
+- Minor tweaks are forbidden: do NOT change duration_ms, fiber_radius_mm, duty_cycle or
+  power_mw by less than 10% unless the branch also changes a mechanism (opsin,
+  wavelength, pulse_pattern, target_cell_type or secondary_recovery_pulse).
+- Each branch must test a different unexplored mechanism and must name it in
+  hypothesis_rationale.
+- Attack the dominant cause reported in the latest post-mortem (rebound vs PV/SST
+  recruitment, thermal hotspot layer, desensitization) instead of re-tuning the same
+  protocol."""
 
 
 class LoopError(RuntimeError):
@@ -184,6 +208,10 @@ class ProtocolProposal(BaseModel):
         }
 
 
+class BranchProposal(ProtocolProposal):
+    strategy: str = "refine_best"
+
+
 def sanitize_proposal(raw: dict[str, Any]) -> tuple[ProtocolProposal, list[str]]:
     proposal = ProtocolProposal.model_validate(raw)
     notes: list[str] = []
@@ -197,7 +225,7 @@ def sanitize_proposal(raw: dict[str, Any]) -> tuple[ProtocolProposal, list[str]]
         "target_depth_mm",
     ):
         try:
-            original = float(raw.get(field))
+            original = float(str(raw.get(field)))
         except (TypeError, ValueError):
             continue
         final = float(getattr(proposal, field))
@@ -212,6 +240,45 @@ def sanitize_proposal(raw: dict[str, Any]) -> tuple[ProtocolProposal, list[str]]
         if original is not None and str(original) != str(getattr(proposal, field)):
             notes.append(f"{field}: {original!r} -> {getattr(proposal, field)}")
     return proposal, notes
+
+
+def parse_branches(data: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(data, dict):
+        return []
+    raw = data.get("branches")
+    if isinstance(raw, list):
+        return [item for item in raw if isinstance(item, dict)]
+    if any(
+        key in data
+        for key in (
+            "opsin",
+            "wavelength_nm",
+            "power_mw",
+            "pulse_pattern",
+            "target_cell_type",
+        )
+    ):
+        return [data]
+    return []
+
+
+def sanitize_branch(
+    raw: dict[str, Any], index: int
+) -> tuple[BranchProposal, list[str]]:
+    proposal, notes = sanitize_proposal(raw)
+    strategy = str(raw.get("strategy") or raw.get("role") or "").strip().lower()
+    if strategy not in BRANCH_STRATEGIES:
+        strategy = BRANCH_STRATEGIES[min(index, MAX_BRANCHES - 1)]
+    branch = BranchProposal(**proposal.model_dump(), strategy=strategy)
+    return branch, notes
+
+
+def _robust_score(score: float, cohort: dict[str, Any]) -> float:
+    pass_fraction = float(cohort.get("pass_fraction", 0.0) or 0.0)
+    worst_delta_t = float(cohort.get("worst_case_delta_t_c", 0.0) or 0.0)
+    adjusted = score * (0.4 + 0.6 * pass_fraction)
+    penalty = min(5.0, max(0.0, worst_delta_t - 1.0) * 5.0)
+    return round(max(0.0, adjusted - penalty), 2)
 
 
 def _normalize_usage(usage: dict[str, Any] | None) -> dict[str, int]:
@@ -264,6 +331,7 @@ class LoopEngine:
         evaluate_fn: Callable[[dict[str, Any]], dict[str, Any]] = evaluate_protocol,
         baseline_fn: Callable[[], dict[str, Any]] = run_baseline,
         master_prefix: str | None = None,
+        robustness_mode: bool = False,
     ) -> None:
         self.run_id = run_id
         self.iterations = max(1, int(iterations))
@@ -275,6 +343,11 @@ class LoopEngine:
         self.baseline_fn = baseline_fn
         self.master_prefix = master_prefix
         self.master_prefix_tokens = 0
+        self.master_prefix_sha256: str | None = None
+        self.robustness_mode = robustness_mode
+        self.stagnation = False
+        self.stagnation_details: dict[str, Any] = {}
+        self.best_protocol: dict[str, Any] | None = None
 
         self.events: list[dict[str, Any]] = []
         self.stop_event = threading.Event()
@@ -311,6 +384,8 @@ class LoopEngine:
             "finished_at": self.finished_at,
             "model": settings.model_id,
             "master_prefix_tokens": self.master_prefix_tokens,
+            "master_prefix_sha256": self.master_prefix_sha256,
+            "robustness_mode": self.robustness_mode,
             "baseline_score": round(self.baseline_score, 2),
             "best_score": round(self.best_score, 2),
             "best_iteration": self.best_iteration,
@@ -353,23 +428,51 @@ class LoopEngine:
             "savant_content": None,
             "repair_used": False,
             "error": None,
+            "post_mortem": baseline.get("post_mortem"),
+            "branches": [],
+            "branch_id": None,
+            "branch_strategy": "baseline",
+            "usage_raw": {},
+            "master_prefix_sha256": self.master_prefix_sha256,
+            "stagnation": False,
+            "anti_stagnation_violation": False,
             "visualization": _visualization(baseline),
         }
 
     def _build_prompt(self, iteration: int) -> str:
+        stagnation_block = ""
+        if self.stagnation:
+            stagnation_block = "\n\n" + ANTI_STAGNATION_PROMPT.format(
+                gain=float(self.stagnation_details.get("score_gain", 0.0))
+            )
+        robustness_block = ""
+        if self.robustness_mode:
+            robustness_block = (
+                "\n\nROBUSTNESS MODE: optimize the worst-case virtual patient rather "
+                "than the reference head. Prefer protocols with a high cohort pass "
+                "rate, worst-case ΔT within +1.0 °C and minimum cohort fidelity above "
+                "0.65. Branches are ranked by composite × (0.4 + 0.6 × pass_fraction) "
+                "with an extra penalty when worst-case ΔT exceeds +1.0 °C."
+            )
         return (
             f"Target goal: {self.target_goal}\n"
-            f"Iteration {iteration} of {self.iterations}.\n"
             f"Baseline composite score: {self.baseline_score:.2f} "
             f"(iteration 0: {BASELINE_PROTOCOL['opsin']} at "
-            f"{BASELINE_PROTOCOL['wavelength_nm']} nm, square wave).\n\n"
-            "Uncompressed trace of all prior iterations (proposal JSON, simulation "
-            "metrics, thermal/desensitization diagnostics, score delta vs baseline):\n"
-            f"{json.dumps(self.trace, indent=2)}\n\n"
-            "Propose the next protocol as strict JSON matching ProtocolProposal. "
-            "In hypothesis_rationale, name the limitation you are addressing "
-            "(depth attenuation, desensitization, thermal load, or off-target "
-            "activation) and why your change should raise the composite score."
+            f"{BASELINE_PROTOCOL['wavelength_nm']} nm, square wave).\n"
+            f"Best score so far: {self.best_score:.2f} "
+            f"(iteration {self.best_iteration}).\n"
+            f"Iteration {iteration} of {self.iterations}.\n\n"
+            "Uncompressed trace of all prior iterations (winner and dead-end branches, "
+            "simulation metrics, post-mortem diagnostics, score deltas):\n"
+            f"{json.dumps(self.trace, indent=2)}"
+            f"{stagnation_block}{robustness_block}\n\n"
+            f"Return strict JSON with exactly {MAX_BRANCHES} branches:\n"
+            '{"branches": [BranchProposal, BranchProposal, BranchProposal]}\n'
+            "Each BranchProposal contains every ProtocolProposal field plus a "
+            f"`strategy` from {list(BRANCH_STRATEGIES)}. Commit branch A to "
+            "refine_best, branch B to temporal_or_dual_color and branch C to "
+            "alt_opsin_or_beam. Name the limitation each branch addresses in "
+            "hypothesis_rationale."
         )
 
     @staticmethod
@@ -383,15 +486,24 @@ class LoopEngine:
             "No prose, no markdown fences."
         )
 
+    def _parse_branch_data(self, data: dict[str, Any] | None) -> list[dict[str, Any]]:
+        branches: list[dict[str, Any]] = []
+        for index, raw in enumerate(parse_branches(data)[:MAX_BRANCHES]):
+            try:
+                branch, clamped = sanitize_branch(raw, index)
+            except ValidationError:
+                continue
+            branches.append({"branch": branch, "raw": raw, "clamped": clamped})
+        return branches
+
     async def _propose(
         self, iteration: int
     ) -> tuple[
-        ProtocolProposal,
-        dict[str, Any],
-        list[str],
+        list[dict[str, Any]],
         str | None,
         str | None,
         dict[str, int],
+        dict[str, Any],
         str,
         bool,
     ]:
@@ -401,63 +513,95 @@ class LoopEngine:
             prompt,
             context=self.master_prefix,
             system_prompt=PROPOSAL_SYSTEM_PROMPT,
+            cache_key=self.run_id,
         )
         usage = _normalize_usage(result.get("usage"))
+        usage_raw: dict[str, Any] = {"main": result.get("usage_raw") or {}}
         content = result.get("content")
         reasoning = result.get("reasoning")
         model = str(result.get("model") or settings.model_id)
-        raw = result.get("data")
-
-        proposal: ProtocolProposal | None = None
-        clamped: list[str] = []
-        error_message: str | None = None
-        if raw is None:
-            error_message = "response was not valid JSON"
-        else:
-            try:
-                proposal, clamped = sanitize_proposal(raw)
-            except ValidationError as error:
-                error_message = f"schema validation failed: {error}"
+        branches = self._parse_branch_data(result.get("data"))
 
         repair_used = False
-        if proposal is None:
+        if not branches:
             repair_used = True
             repair = await asyncio.to_thread(
                 self.savant_fn,
-                self._build_repair_prompt(error_message, content),
+                self._build_repair_prompt(
+                    'response was not a usable BranchSet (expected {"branches": [...]})',
+                    content,
+                ),
                 context=self.master_prefix,
                 system_prompt=PROPOSAL_SYSTEM_PROMPT,
+                cache_key=self.run_id,
             )
             repair_usage = _normalize_usage(repair.get("usage"))
             usage = {key: usage[key] + repair_usage[key] for key in usage}
-            raw = repair.get("data")
-            if raw is not None:
-                try:
-                    proposal, clamped = sanitize_proposal(raw)
-                except ValidationError:
-                    proposal = None
-            if proposal is None:
+            usage_raw["repair"] = repair.get("usage_raw") or {}
+            branches = self._parse_branch_data(repair.get("data"))
+            if not branches:
                 raise LoopError(
-                    f"Savant returned malformed JSON after one repair attempt ({error_message})"
+                    "Savant returned malformed JSON after one repair attempt"
                 )
             content = repair.get("content")
             reasoning = repair.get("reasoning") or reasoning
             model = str(repair.get("model") or model)
 
-        return (
-            proposal,
-            raw or {},
-            clamped,
-            content,
-            reasoning,
-            usage,
-            model,
-            repair_used,
-        )
+        return branches, content, reasoning, usage, usage_raw, model, repair_used
 
     def _simulate(self, protocol: dict[str, Any]) -> dict[str, Any]:
         with _SIM_LOCK:
             return self.evaluate_fn(protocol)
+
+    def _stagnation_state(self) -> tuple[bool, dict[str, Any]]:
+        history = [
+            entry["winner"]["metrics"]
+            for entry in self.trace
+            if entry.get("winner", {}).get("metrics")
+        ]
+        if len(history) < 2:
+            return False, {}
+        latest, previous = history[-1], history[-2]
+        gain = float(latest["composite_score"]) - float(previous["composite_score"])
+        off_delta = float(latest["off_target_ratio"]) - float(
+            previous["off_target_ratio"]
+        )
+        des_delta = float(latest["desensitization_ratio"]) - float(
+            previous["desensitization_ratio"]
+        )
+        stagnant = gain < 1.0 or (gain < 3.0 and off_delta >= 0 and des_delta >= 0)
+        return stagnant, {
+            "score_gain": round(gain, 2),
+            "off_target_delta": round(off_delta, 3),
+            "desensitization_delta": round(des_delta, 3),
+        }
+
+    def _anti_stagnation_violation(self, branches: list[dict[str, Any]]) -> bool:
+        if not self.stagnation or not branches:
+            return False
+        best = self.best_protocol or BASELINE_PROTOCOL
+        for entry in branches:
+            protocol = entry["branch"].to_protocol()
+            if (
+                protocol["opsin"] != best.get("opsin")
+                or int(protocol["wavelength_nm"]) != int(best.get("wavelength_nm", 470))
+                or protocol["pulse_pattern"] != best.get("pulse_pattern")
+                or protocol["target_cell_type"] != best.get("target_cell_type")
+            ):
+                return False
+            for field in (
+                "duration_ms",
+                "fiber_radius_mm",
+                "duty_cycle",
+                "power_mw",
+            ):
+                reference = abs(float(best.get(field, protocol[field]))) or 1.0
+                change = abs(
+                    float(protocol[field]) - float(best.get(field, protocol[field]))
+                )
+                if change / reference >= 0.1:
+                    return False
+        return True
 
     async def _run_iteration(self, iteration: int) -> dict[str, Any]:
         record: dict[str, Any] = {
@@ -468,25 +612,33 @@ class LoopEngine:
             "raw_proposal": None,
             "clamped_fields": [],
             "metrics": None,
+            "post_mortem": None,
             "diagnostics": None,
             "score_delta_vs_baseline": None,
             "score_delta_vs_previous": None,
             "usage": _normalize_usage(None),
+            "usage_raw": {},
             "model": settings.model_id,
             "reasoning": None,
             "savant_content": None,
             "repair_used": False,
             "error": None,
             "visualization": None,
+            "branches": [],
+            "branch_id": None,
+            "branch_strategy": None,
+            "robust_score": None,
+            "master_prefix_sha256": self.master_prefix_sha256,
+            "stagnation": self.stagnation,
+            "anti_stagnation_violation": False,
         }
         try:
             (
-                proposal,
-                raw,
-                clamped,
+                branches,
                 content,
                 reasoning,
                 usage,
+                usage_raw,
                 model,
                 repair_used,
             ) = await self._propose(iteration)
@@ -496,51 +648,128 @@ class LoopEngine:
 
         record.update(
             {
-                "proposal": proposal.model_dump(),
-                "raw_proposal": raw,
-                "clamped_fields": clamped,
                 "usage": usage,
+                "usage_raw": usage_raw,
                 "model": model,
                 "reasoning": reasoning,
                 "savant_content": content,
                 "repair_used": repair_used,
             }
         )
+        first = branches[0]
         self._emit(
             "hypothesis_ready",
             {
                 "iteration": iteration,
-                "hypothesis_title": proposal.hypothesis_title,
-                "hypothesis_rationale": proposal.hypothesis_rationale,
-                "proposal": proposal.model_dump(),
-                "clamped_fields": clamped,
+                "branch_count": len(branches),
+                "strategies": [entry["branch"].strategy for entry in branches],
+                "hypothesis_title": first["branch"].hypothesis_title,
+                "hypothesis_rationale": first["branch"].hypothesis_rationale,
+                "proposal": first["branch"].model_dump(),
+                "clamped_fields": first["clamped"],
             },
         )
 
-        try:
-            simulation = await asyncio.to_thread(self._simulate, proposal.to_protocol())
-        except Exception as error:
-            record.update(
-                status="error",
-                error=f"simulation failed: {type(error).__name__}: {error}",
+        evaluated: list[dict[str, Any]] = []
+        seen: set[tuple[Any, ...]] = set()
+        for index, entry in enumerate(branches):
+            branch: BranchProposal = entry["branch"]
+            protocol = branch.to_protocol()
+            signature = tuple(sorted(protocol.items()))
+            result: dict[str, Any] = {
+                "branch_id": chr(ord("A") + index),
+                "strategy": branch.strategy,
+                "proposal": branch.model_dump(),
+                "raw_proposal": entry["raw"],
+                "clamped_fields": entry["clamped"],
+                "status": "ok",
+                "metrics": None,
+                "post_mortem": None,
+                "score": None,
+                "error": None,
+                "visualization": None,
+            }
+            if signature in seen:
+                result["status"] = "duplicate"
+                evaluated.append(result)
+                continue
+            seen.add(signature)
+            try:
+                simulation = await asyncio.to_thread(self._simulate, protocol)
+            except Exception as error:
+                result.update(
+                    status="error",
+                    error=f"{type(error).__name__}: {error}",
+                )
+                evaluated.append(result)
+                continue
+            result.update(
+                {
+                    "metrics": simulation["metrics"],
+                    "post_mortem": simulation.get("post_mortem"),
+                    "score": float(simulation["metrics"]["composite_score"]),
+                    "visualization": simulation,
+                }
             )
+            if self.robustness_mode:
+                result["robust_score"] = _robust_score(
+                    float(result["score"]),
+                    simulation.get("cohort") or {},
+                )
+            evaluated.append(result)
+
+        record["branches"] = [
+            {
+                key: entry.get(key)
+                for key in (
+                    "branch_id",
+                    "strategy",
+                    "status",
+                    "proposal",
+                    "clamped_fields",
+                    "metrics",
+                    "post_mortem",
+                    "score",
+                    "robust_score",
+                    "error",
+                )
+            }
+            for entry in evaluated
+        ]
+        record["anti_stagnation_violation"] = self._anti_stagnation_violation(branches)
+
+        successful = [entry for entry in evaluated if entry["status"] == "ok"]
+        if not successful:
+            record.update(status="error", error="all branches failed")
             return record
 
-        metrics = simulation["metrics"]
-        score = float(metrics["composite_score"])
+        winner = max(
+            successful,
+            key=lambda entry: float(entry.get("robust_score", entry["score"])),
+        )
+        metrics = winner["metrics"]
+        score = float(winner["score"])
         record.update(
             {
+                "proposal": winner["proposal"],
+                "raw_proposal": winner["raw_proposal"],
+                "clamped_fields": winner["clamped_fields"],
                 "metrics": metrics,
-                "diagnostics": _diagnostics(simulation),
+                "post_mortem": winner["post_mortem"],
+                "diagnostics": _diagnostics(winner["visualization"]),
+                "branch_id": winner["branch_id"],
+                "branch_strategy": winner["strategy"],
                 "score_delta_vs_baseline": round(score - self.baseline_score, 2),
                 "score_delta_vs_previous": round(score - self.last_score, 2),
-                "visualization": _visualization(simulation),
+                "robust_score": winner.get("robust_score"),
+                "visualization": _visualization(winner["visualization"]),
             }
         )
         self.last_score = score
         if score > self.best_score:
             self.best_score = score
             self.best_iteration = iteration
+            self.best_protocol = winner["proposal"]
         return record
 
     async def run(self) -> None:
@@ -558,11 +787,16 @@ class LoopEngine:
             },
         )
         try:
-            if self.master_prefix is None:
+            prefix = self.master_prefix
+            if prefix is None:
                 master = await asyncio.to_thread(build_master_prefix)
-                self.master_prefix = master["prefix"]
+                prefix = master["prefix"]
+                self.master_prefix = prefix
                 self.master_prefix_tokens = int(master["total_tokens"])
-                self._write_meta()
+            self.master_prefix_sha256 = hashlib.sha256(
+                prefix.encode("utf-8")
+            ).hexdigest()
+            self._write_meta()
 
             self._emit("iteration_start", {"iteration": 0, "kind": "baseline"})
             baseline = await asyncio.to_thread(self.baseline_fn)
@@ -586,6 +820,7 @@ class LoopEngine:
                 if self.stop_event.is_set():
                     self.status = "stopped"
                     break
+                self.stagnation, self.stagnation_details = self._stagnation_state()
                 self._emit("iteration_start", {"iteration": iteration})
                 record = await self._run_iteration(iteration)
                 self._save_iteration(iteration, record)
@@ -593,11 +828,36 @@ class LoopEngine:
                 self.trace.append(
                     {
                         "iteration": iteration,
-                        "proposal": record.get("proposal"),
-                        "metrics": record.get("metrics"),
-                        "diagnostics": record.get("diagnostics"),
-                        "score_delta_vs_baseline": record.get(
-                            "score_delta_vs_baseline"
+                        "winner": {
+                            "branch_id": record.get("branch_id"),
+                            "strategy": record.get("branch_strategy"),
+                            "proposal": record.get("proposal"),
+                            "metrics": record.get("metrics"),
+                            "post_mortem": record.get("post_mortem"),
+                            "score_delta_vs_baseline": record.get(
+                                "score_delta_vs_baseline"
+                            ),
+                            "robust_score": record.get("robust_score"),
+                        },
+                        "branches": [
+                            {
+                                key: branch.get(key)
+                                for key in (
+                                    "branch_id",
+                                    "strategy",
+                                    "status",
+                                    "proposal",
+                                    "metrics",
+                                    "post_mortem",
+                                    "score",
+                                    "error",
+                                )
+                            }
+                            for branch in record.get("branches", [])
+                        ],
+                        "stagnation": record.get("stagnation"),
+                        "anti_stagnation_violation": record.get(
+                            "anti_stagnation_violation"
                         ),
                         "error": record.get("error"),
                     }

@@ -2,13 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import cast
+from typing import Any, cast
 
 import numpy as np
 from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
-from app.sandbox.anatomy import layer_indices, layer_stack, target_depth_mm
+from app.sandbox.anatomy import (
+    LayerStack,
+    layer_indices,
+    layer_stack,
+    target_depth_mm,
+)
 
 R_MAX_MM = 20.0
 Z_MAX_MM = 20.0
@@ -31,17 +36,18 @@ class OpticsHeatResult:
     peak_delta_t_c: float
 
 
-@lru_cache(maxsize=1)
-def _grid() -> tuple[np.ndarray, np.ndarray]:
-    radial = np.arange(0.0, R_MAX_MM + DR_MM / 2.0, DR_MM)
-    depth = np.arange(0.0, Z_MAX_MM + DZ_MM / 2.0, DZ_MM)
+@lru_cache(maxsize=8)
+def _grid(
+    radial_step_mm: float = DR_MM, depth_step_mm: float = DZ_MM
+) -> tuple[np.ndarray, np.ndarray]:
+    radial = np.arange(0.0, R_MAX_MM + radial_step_mm / 2.0, radial_step_mm)
+    depth = np.arange(0.0, Z_MAX_MM + depth_step_mm / 2.0, depth_step_mm)
     return radial, depth
 
 
 def _node_properties(
-    wavelength_nm: int, depth: np.ndarray
+    stack: LayerStack, depth: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    stack = layer_stack(wavelength_nm)
     idx = layer_indices(stack, depth)
     return (
         stack.mu_a_mm[idx],
@@ -60,7 +66,7 @@ def _assemble_operator(
     k_z: np.ndarray,
     k_r: np.ndarray,
     sink: np.ndarray,
-) -> sparse.spmatrix:
+) -> Any:
     """Finite-volume assembly of -div(k grad(u)) + sink*u on an axisymmetric (z, r) grid."""
     ii, jj = np.indices((nz, nr))
     node = (ii * nr + jj).ravel()
@@ -122,18 +128,47 @@ def _assemble_operator(
     return sparse.coo_matrix((vals, (rows, cols)), shape=(nz * nr, nz * nr)).tocsc()
 
 
-@lru_cache(maxsize=8)
+_STACK_REGISTRY: dict[tuple[tuple, str], LayerStack] = {}
+
+
+def _stack_signature(stack: LayerStack) -> tuple:
+    return (
+        tuple(stack.boundaries_mm.tolist()),
+        tuple(stack.mu_a_mm.tolist()),
+        tuple(stack.mu_s_prime_mm.tolist()),
+        tuple(stack.perfusion_w_m3k.tolist()),
+        tuple(stack.conductivity_w_mk.tolist()),
+    )
+
+
 def _diffusion_operator(
-    wavelength_nm: int,
-) -> tuple[sparse.spmatrix, np.ndarray, np.ndarray]:
-    radial, depth = _grid()
-    mu_a, mu_s_prime, _, _ = _node_properties(wavelength_nm, depth)
+    stack: LayerStack,
+    radial_step_mm: float = DR_MM,
+    depth_step_mm: float = DZ_MM,
+) -> tuple[Any, np.ndarray, np.ndarray]:
+    signature = (
+        _stack_signature(stack),
+        float(radial_step_mm),
+        float(depth_step_mm),
+    )
+    _STACK_REGISTRY[(signature, "diffusion")] = stack
+    return _diffusion_operator_cached(signature)
+
+
+@lru_cache(maxsize=64)
+def _diffusion_operator_cached(
+    signature: tuple,
+) -> tuple[Any, np.ndarray, np.ndarray]:
+    stack = _STACK_REGISTRY[(signature, "diffusion")]
+    _, radial_step_mm, depth_step_mm = signature
+    radial, depth = _grid(radial_step_mm, depth_step_mm)
+    mu_a, mu_s_prime, _, _ = _node_properties(stack, depth)
     diffusion = 1.0 / (3.0 * (mu_a + mu_s_prime))
     matrix = _assemble_operator(
         depth.size,
         radial.size,
-        DZ_MM,
-        DR_MM,
+        depth_step_mm,
+        radial_step_mm,
         radial,
         k_z=diffusion,
         k_r=diffusion,
@@ -142,15 +177,33 @@ def _diffusion_operator(
     return matrix, radial, depth
 
 
-@lru_cache(maxsize=8)
-def _heat_operator(wavelength_nm: int) -> tuple[sparse.spmatrix, np.ndarray]:
-    radial, depth = _grid()
-    _, _, perfusion, conductivity = _node_properties(wavelength_nm, depth)
+def _heat_operator(
+    stack: LayerStack,
+    radial_step_mm: float = DR_MM,
+    depth_step_mm: float = DZ_MM,
+) -> tuple[Any, np.ndarray]:
+    signature = (
+        _stack_signature(stack),
+        float(radial_step_mm),
+        float(depth_step_mm),
+    )
+    _STACK_REGISTRY[(signature, "heat")] = stack
+    return _heat_operator_cached(signature)
+
+
+@lru_cache(maxsize=64)
+def _heat_operator_cached(
+    signature: tuple,
+) -> tuple[Any, np.ndarray]:
+    stack = _STACK_REGISTRY[(signature, "heat")]
+    _, radial_step_mm, depth_step_mm = signature
+    radial, depth = _grid(radial_step_mm, depth_step_mm)
+    _, _, perfusion, conductivity = _node_properties(stack, depth)
     matrix = _assemble_operator(
         depth.size,
         radial.size,
-        DZ_MM * 1e-3,
-        DR_MM * 1e-3,
+        depth_step_mm * 1e-3,
+        radial_step_mm * 1e-3,
         radial * 1e-3,
         k_z=conductivity,
         k_r=conductivity,
@@ -172,14 +225,18 @@ def simulate_optics_heat(
     power_mw: float,
     fiber_radius_mm: float = 1.5,
     target_depth: float | None = None,
+    anatomy: dict[str, Any] | None = None,
+    radial_step_mm: float = DR_MM,
+    depth_step_mm: float = DZ_MM,
 ) -> OpticsHeatResult:
     if power_mw <= 0:
         raise ValueError("power_mw must be positive")
-    matrix, radial, depth = _diffusion_operator(int(wavelength_nm))
+    stack = layer_stack(int(wavelength_nm), anatomy)
+    matrix, radial, depth = _diffusion_operator(stack, radial_step_mm, depth_step_mm)
 
     source = _beam_profile(radial, power_mw, fiber_radius_mm)
     rhs = np.zeros(depth.size * radial.size, dtype=float)
-    rhs[: radial.size] = source * radial / DZ_MM
+    rhs[: radial.size] = source * radial / depth_step_mm
 
     fluence = (
         cast("np.ndarray", spsolve(matrix, rhs))
@@ -192,8 +249,8 @@ def simulate_optics_heat(
     target = target_depth_mm() if target_depth is None else float(target_depth)
     target_irradiance = float(np.interp(target, depth, depth_profile))
 
-    mu_a, _, _, _ = _node_properties(int(wavelength_nm), depth)
-    heat_matrix, _ = _heat_operator(int(wavelength_nm))
+    mu_a, _, _, _ = _node_properties(stack, depth)
+    heat_matrix, _ = _heat_operator(stack, radial_step_mm, depth_step_mm)
     heat_rhs = np.zeros(depth.size * radial.size, dtype=float)
     absorbed = (mu_a * 1e3)[:, None] * (fluence * 1e3)
     heat_rhs[:] = (absorbed * (radial * 1e-3)[None, :]).ravel()

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 
-import type { IterationRecord } from "../types";
+import type { CellType, IterationRecord } from "../types";
 import {
   POPULATION_COLORS,
   POPULATION_LABELS,
@@ -13,6 +13,16 @@ const LIGHT_HEIGHT = 78;
 const CURRENT_HEIGHT = 128;
 const RASTER_HEIGHT = 112;
 const PAD_Y = 8;
+
+const AP_THRESHOLDS_MV: Record<CellType, number> = {
+  pyramidal: -50,
+  pv: -45,
+  sst: -48,
+};
+
+type Triple = [string, string, string];
+
+const EMPTY_TRIPLE: Triple = ["", "", ""];
 
 interface SignalPlotsProps {
   iteration: IterationRecord | null;
@@ -30,15 +40,64 @@ function extent(values: number[]): [number, number] {
   return [min, max];
 }
 
+function lightWindows(
+  light: number[],
+  times: number[],
+): Array<[number, number]> {
+  const windows: Array<[number, number]> = [];
+  let start: number | null = null;
+  for (let index = 0; index < light.length; index += 1) {
+    const on = (light[index] ?? 0) > 0;
+    const time = times[index] ?? 0;
+    if (on && start === null) start = time;
+    if (!on && start !== null) {
+      windows.push([start, time]);
+      start = null;
+    }
+  }
+  if (start !== null) {
+    windows.push([start, times[times.length - 1] ?? start]);
+  }
+  const step = times.length > 1 ? (times[1] ?? 0) - (times[0] ?? 0) : 0;
+  return windows.map(([begin, end]) => [begin, end + step]);
+}
+
+function pulsePeaks(
+  windows: Array<[number, number]>,
+  times: number[],
+  current: number[],
+): Array<{ time: number; value: number }> {
+  return windows.map(([start, end]) => {
+    let value = 0;
+    let at = (start + end) / 2;
+    for (let index = 0; index < times.length; index += 1) {
+      const time = times[index] ?? 0;
+      if (time < start || time > end) continue;
+      const sample = current[index] ?? 0;
+      if (sample < value) {
+        value = sample;
+        at = time;
+      }
+    }
+    return { time: at, value };
+  });
+}
+
 function TracePanel({
   title,
   legend,
   height,
+  leftLabels = EMPTY_TRIPLE,
+  rightLabels = EMPTY_TRIPLE,
+  innerRef,
   children,
 }: {
   title: string;
   legend: ReactNode;
   height: number;
+  leftLabels?: Triple;
+  rightLabels?: Triple;
+  innerRef?: RefObject<HTMLDivElement | null>;
   children: ReactNode;
 }) {
   return (
@@ -51,8 +110,22 @@ function TracePanel({
           {legend}
         </div>
       </div>
-      <div className="px-3 py-2" style={{ height }}>
-        {children}
+      <div className="px-3 py-2">
+        <div className="flex" style={{ height }}>
+          <div className="flex w-10 shrink-0 flex-col justify-between pr-1.5 text-right font-mono text-[8px] tabular-nums leading-none text-muted">
+            {leftLabels.map((label, index) => (
+              <span key={index}>{label}</span>
+            ))}
+          </div>
+          <div ref={innerRef} className="relative min-w-0 flex-1">
+            {children}
+          </div>
+          <div className="flex w-10 shrink-0 flex-col justify-between pl-1.5 font-mono text-[8px] tabular-nums leading-none text-muted">
+            {rightLabels.map((label, index) => (
+              <span key={index}>{label}</span>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -61,16 +134,20 @@ function TracePanel({
 function LegendDot({ color, label }: { color: string; label: string }) {
   return (
     <span className="flex items-center gap-1.5">
-      <span className="size-1.5 rounded-full" style={{ backgroundColor: color }} />
+      <span
+        className="size-1.5 rounded-full"
+        style={{ backgroundColor: color }}
+      />
       {label}
     </span>
   );
 }
 
 export default function SignalPlots({ iteration }: SignalPlotsProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const plotAreaRef = useRef<HTMLDivElement>(null);
   const [cursorFraction, setCursorFraction] = useState<number | null>(null);
   const visualization = iteration?.visualization ?? null;
+  const proposal = iteration?.proposal ?? null;
 
   const times = visualization?.time_ms ?? [];
   const t0 = times.length ? times[0] : 0;
@@ -78,10 +155,7 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
   const span = t1 - t0 || 1;
   const xFor = (time: number) => ((time - t0) / span) * VIEW_WIDTH;
 
-  const linePath = (
-    values: number[],
-    toY: (value: number) => number,
-  ): string =>
+  const linePath = (values: number[], toY: (value: number) => number): string =>
     values
       .map((value, index) => {
         const x = xFor(times[index] ?? t0);
@@ -125,11 +199,30 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
   const raster = visualization?.spike_raster;
   const cursorX = cursorFraction === null ? null : cursorFraction * VIEW_WIDTH;
 
+  const stimWindows = lightWindows(lightValues, times);
+  const peaks = pulsePeaks(stimWindows, times, photocurrentValues);
+  const firstPeak = peaks.length ? Math.abs(peaks[0].value) : 0;
+  const lastPeak = peaks.length ? Math.abs(peaks[peaks.length - 1].value) : 0;
+  const peakDecay =
+    peaks.length >= 3 && firstPeak > 1e-9
+      ? Math.max(0, 1 - lastPeak / firstPeak)
+      : 0;
+  const showDecay = peakDecay > 0.15;
+  const desensitization = iteration?.metrics?.desensitization_ratio ?? 0;
+
+  const targetCellType: CellType = proposal?.target_cell_type ?? "pyramidal";
+  const apThresholdMv = AP_THRESHOLDS_MV[targetCellType];
+  const apThresholdY = toMembraneY(apThresholdMv);
+  const showApThreshold = apThresholdY >= 0 && apThresholdY <= CURRENT_HEIGHT;
+
   const handlePointer = (clientX: number) => {
-    const element = containerRef.current;
+    const element = plotAreaRef.current;
     if (!element) return;
     const rect = element.getBoundingClientRect();
-    const fraction = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const fraction = Math.min(
+      1,
+      Math.max(0, (clientX - rect.left) / rect.width),
+    );
     setCursorFraction(fraction);
   };
 
@@ -156,7 +249,6 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
         </div>
       ) : (
         <div
-          ref={containerRef}
           className="flex flex-col gap-2"
           onMouseMove={(event) => handlePointer(event.clientX)}
           onMouseLeave={() => setCursorFraction(null)}
@@ -164,11 +256,20 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
           <TracePanel
             title="Optical Pulse Train"
             height={LIGHT_HEIGHT}
+            innerRef={plotAreaRef}
+            leftLabels={[lightMax.toExponential(1), "", "0"]}
             legend={
               <>
                 <LegendDot color="#38BDF8" label="Primary" />
                 {hasRecovery && <LegendDot color="#F59E0B" label="Recovery" />}
-                <span>max {lightMax.toExponential(2)} mW/mm²</span>
+                {proposal && (
+                  <span>
+                    {proposal.frequency_hz.toFixed(0)} Hz ·{" "}
+                    {(proposal.duty_cycle * 100).toFixed(0)}% duty ·{" "}
+                    {proposal.pulse_pattern}
+                  </span>
+                )}
+                <span>peak {lightMax.toExponential(2)} mW/mm²</span>
               </>
             }
           >
@@ -179,6 +280,15 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
               preserveAspectRatio="none"
               aria-hidden="true"
             >
+              <line
+                x1={0}
+                x2={VIEW_WIDTH}
+                y1={toLightY(0)}
+                y2={toLightY(0)}
+                stroke="#1C2536"
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
+              />
               <path
                 d={areaPath(lightValues, toLightY, LIGHT_HEIGHT - PAD_Y)}
                 fill="#38BDF8"
@@ -192,13 +302,20 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
                 vectorEffect="non-scaling-stroke"
               />
               {hasRecovery && (
-                <path
-                  d={linePath(recoveryValues, toLightY)}
-                  fill="none"
-                  stroke="#F59E0B"
-                  strokeWidth={1.5}
-                  vectorEffect="non-scaling-stroke"
-                />
+                <>
+                  <path
+                    d={areaPath(recoveryValues, toLightY, LIGHT_HEIGHT - PAD_Y)}
+                    fill="#F59E0B"
+                    opacity={0.12}
+                  />
+                  <path
+                    d={linePath(recoveryValues, toLightY)}
+                    fill="none"
+                    stroke="#F59E0B"
+                    strokeWidth={1.5}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </>
               )}
               {cursorX !== null && (
                 <line
@@ -218,16 +335,26 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
           <TracePanel
             title="Opsin Photocurrent & Membrane"
             height={CURRENT_HEIGHT}
+            leftLabels={[
+              `${currentMax.toFixed(0)}pA`,
+              ((currentMax + currentMin) / 2).toFixed(0),
+              currentMin.toFixed(0),
+            ]}
+            rightLabels={[
+              `${membraneMax.toFixed(0)}mV`,
+              ((membraneMax + membraneMin) / 2).toFixed(0),
+              membraneMin.toFixed(0),
+            ]}
             legend={
               <>
                 <LegendDot color="#F43F5E" label="I_opsin" />
                 <LegendDot color="#10B981" label="V_m" />
-                <span>
-                  {currentMin.toFixed(1)}…{currentMax.toFixed(1)} pA
-                </span>
-                <span>
-                  {membraneMin.toFixed(1)}…{membraneMax.toFixed(1)} mV
-                </span>
+                <span className="text-muted">AP {apThresholdMv} mV</span>
+                {showDecay && (
+                  <span className="text-crimson">
+                    peak decay −{(peakDecay * 100).toFixed(0)}%
+                  </span>
+                )}
               </>
             }
           >
@@ -250,6 +377,31 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
                   vectorEffect="non-scaling-stroke"
                 />
               ))}
+              {showApThreshold && (
+                <>
+                  <line
+                    x1={0}
+                    x2={VIEW_WIDTH}
+                    y1={apThresholdY}
+                    y2={apThresholdY}
+                    stroke="#8B9BB4"
+                    strokeWidth={1}
+                    strokeDasharray="4 4"
+                    opacity={0.55}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <line
+                    x1={VIEW_WIDTH - 3}
+                    x2={VIEW_WIDTH}
+                    y1={apThresholdY}
+                    y2={apThresholdY}
+                    stroke="#8B9BB4"
+                    strokeWidth={2}
+                    opacity={0.8}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </>
+              )}
               <path
                 d={areaPath(
                   photocurrentValues,
@@ -273,6 +425,22 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
                 strokeWidth={1.2}
                 vectorEffect="non-scaling-stroke"
               />
+              {showDecay && peaks.length >= 3 && (
+                <polyline
+                  points={peaks
+                    .map(
+                      (peak) =>
+                        `${xFor(peak.time).toFixed(1)},${toCurrentY(peak.value).toFixed(1)}`,
+                    )
+                    .join(" ")}
+                  fill="none"
+                  stroke="#F43F5E"
+                  strokeWidth={1}
+                  strokeDasharray="2 3"
+                  opacity={desensitization > 0.25 ? 0.85 : 0.5}
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
               {cursorX !== null && (
                 <line
                   x1={cursorX}
@@ -302,6 +470,10 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
                     />
                   ),
                 )}
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-sm bg-optic/15 ring-1 ring-optic/30" />
+                  stim window
+                </span>
                 <span>{raster?.times_ms.length ?? 0} spikes</span>
               </>
             }
@@ -313,6 +485,17 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
               preserveAspectRatio="none"
               aria-hidden="true"
             >
+              {stimWindows.map(([start, end], index) => (
+                <rect
+                  key={`window-${index}`}
+                  x={xFor(start)}
+                  y={0}
+                  width={Math.max(xFor(end) - xFor(start), 1)}
+                  height={RASTER_HEIGHT}
+                  fill="#38BDF8"
+                  opacity={0.07}
+                />
+              ))}
               {raster?.times_ms.map((time, index) => {
                 const neuron = raster.neuron_ids[index] ?? 0;
                 const y =
@@ -347,7 +530,7 @@ export default function SignalPlots({ iteration }: SignalPlotsProps) {
             </svg>
           </TracePanel>
 
-          <div className="flex justify-between px-1 font-mono text-[9px] tabular-nums text-muted">
+          <div className="flex justify-between pl-[52px] pr-[52px] font-mono text-[9px] tabular-nums text-muted">
             {[0, 0.25, 0.5, 0.75, 1].map((fraction) => (
               <span key={fraction}>{(t0 + fraction * span).toFixed(0)} ms</span>
             ))}

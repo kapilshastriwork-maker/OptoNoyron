@@ -93,6 +93,8 @@ def baseline_iteration_record(simulation: dict[str, Any]) -> dict[str, Any]:
         "savant_content": None,
         "repair_used": False,
         "error": None,
+        "cohort": simulation.get("cohort"),
+        "hardware_safety": simulation.get("hardware_safety"),
         "visualization": {
             "time_ms": series["time_ms"],
             "light_mw_mm2": series["light_mw_mm2"],
@@ -347,7 +349,95 @@ def generate_wetlab_protocol(
         "and report mean +/- SD with individual data points. Controls receive identical "
         "surgical and optical handling under sham light or opsin-free tissue.",
         "",
+        "## 5. Hardware Requirements & Safety",
+        "",
     ]
+
+    hardware = iteration_data.get("hardware_safety")
+    if hardware:
+        diode = f"{hardware['commercial_wavelength_nm']} nm"
+        if not hardware.get("commercial_wavelength_exact", True):
+            diode += " (nearest commercial diode)"
+        lines.extend(
+            [
+                "| Parameter | Value |",
+                "| --- | --- |",
+                row2("Commercial diode", diode),
+                row2("Fiber / spot radius", f"{fiber:.2f} mm"),
+                row2("Peak optical power", f"{power:.1f} mW"),
+                row2("Average optical power", f"{power * duty:.1f} mW"),
+                row2(
+                    "Surface irradiance",
+                    f"{hardware['surface_irradiance_mw_mm2']:.3f} mW/mm2 "
+                    f"({hardware['surface_irradiance_w_cm2']:.3f} W/cm2)",
+                ),
+                row2(
+                    "Pulse energy density",
+                    f"{hardware['pulse_energy_density_mj_cm2']:.2f} mJ/cm2",
+                ),
+                row2(
+                    "ANSI skin status",
+                    f"{str(hardware['status']).upper()} - worst "
+                    f"{hardware['worst_exposure_ratio']:.2f}x MPE, margin "
+                    f"{hardware['margin_factor']:.2f}x",
+                ),
+                row2(
+                    "Wavelength correction C_A",
+                    f"{hardware['wavelength_correction_ca']:.3f}",
+                ),
+                row2(
+                    "Available diodes",
+                    ", ".join(
+                        str(value)
+                        for value in hardware["commercial_wavelengths_available_nm"]
+                    )
+                    + " nm",
+                ),
+                "",
+                "*ANSI Z136.1 / IEC 60825-1 skin MPE screening only - not a "
+                "certified Laser Safety Officer determination.*",
+                "",
+            ]
+        )
+    else:
+        lines.extend(["Hardware safety data unavailable for this iteration.", ""])
+
+    lines.extend(["## 6. Five-Patient Robustness & Sensitivity Report", ""])
+    cohort = iteration_data.get("cohort")
+    if cohort:
+        lines.extend(
+            [
+                f"Cohort pass rate: **{cohort['pass_rate']}** "
+                f"(safe ΔT <= {cohort['safe_delta_t_limit_c']:.1f} °C and "
+                f"fidelity >= {cohort['effective_fidelity_threshold']:.2f}). "
+                f"Worst-case ΔT: **{cohort['worst_case_delta_t_c']:.2f} °C**; "
+                f"minimum fidelity: **{cohort['min_fidelity']:.3f}**.",
+                "",
+                "| Patient | Target depth (mm) | Radial offset (mm) | Fidelity | ΔT (°C) | Status |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for patient in cohort["patients"]:
+            lines.append(
+                f"| {_cell(patient['label'])} | "
+                f"{patient['target_depth_mm']:.2f} | "
+                f"{patient['radial_offset_mm']:.2f} | "
+                f"{patient['fidelity']:.3f} | "
+                f"{patient['peak_delta_t_c']:.2f} | "
+                f"{'PASS' if patient['status'] == 'pass' else 'FAIL'} |"
+            )
+        lines.extend(
+            [
+                "",
+                f"*Fidelity basis: {cohort['fidelity_basis']} - the Brian2 "
+                "circuit is run once for the reference patient and other "
+                "patients scale by peak opsin open probability.*",
+                "",
+            ]
+        )
+    else:
+        lines.extend(["Cohort report unavailable for this iteration.", ""])
+
     return "\n".join(lines)
 
 
@@ -355,17 +445,20 @@ def generate_waveform_csv(iteration_data: dict[str, Any]) -> str:
     proposal = _proposal(iteration_data)
     waveform = build_light_waveform(proposal)
     duration = _num(proposal.get("duration_ms"), 500.0)
+    power = _num(proposal.get("power_mw"), 50.0)
     grid = np.arange(0.0, duration + 1.0, 1.0)
-    primary = np.clip(
-        np.interp(grid, waveform.time_ms, waveform.primary_mw_mm2), 0.0, 1.0
+    primary = (
+        np.clip(np.interp(grid, waveform.time_ms, waveform.primary_mw_mm2), 0.0, 1.0)
+        * power
     )
-    recovery = np.clip(
-        np.interp(grid, waveform.time_ms, waveform.recovery_mw_mm2), 0.0, 1.0
+    recovery = (
+        np.clip(np.interp(grid, waveform.time_ms, waveform.recovery_mw_mm2), 0.0, 1.0)
+        * power
     )
 
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(["time_ms", "primary_intensity_norm", "recovery_intensity_norm"])
+    writer.writerow(["time_ms", "primary_mw", "recovery_mw"])
     for time_ms, primary_value, recovery_value in zip(grid, primary, recovery):
         writer.writerow([int(time_ms), f"{primary_value:.4f}", f"{recovery_value:.4f}"])
     return buffer.getvalue()

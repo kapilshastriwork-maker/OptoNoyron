@@ -66,8 +66,44 @@ class LayerStack:
     conductivity_w_mk: np.ndarray
 
 
-def layer_stack(wavelength_nm: int) -> LayerStack:
-    anatomy = load_anatomy()
+_ANATOMY_REGISTRY: dict[tuple, dict[str, Any]] = {}
+
+
+def _anatomy_signature(anatomy: dict[str, Any]) -> tuple:
+    return tuple(
+        (
+            layer["name"],
+            float(layer["thickness_mm"]),
+            float(layer["perfusion_w_m3k"]),
+            float(layer["conductivity_w_mk"]),
+            tuple(
+                sorted(
+                    (
+                        str(wavelength),
+                        float(values["mu_a_mm"]),
+                        float(values["mu_s_mm"]),
+                        float(values["g"]),
+                    )
+                    for wavelength, values in layer["optical"].items()
+                )
+            ),
+        )
+        for layer in anatomy["layers"]
+    )
+
+
+def layer_stack(
+    wavelength_nm: int, anatomy: dict[str, Any] | None = None
+) -> LayerStack:
+    active = anatomy if anatomy is not None else load_anatomy()
+    signature = _anatomy_signature(active)
+    _ANATOMY_REGISTRY[signature] = active
+    return _layer_stack_cached(signature, int(wavelength_nm))
+
+
+@lru_cache(maxsize=64)
+def _layer_stack_cached(signature: tuple, wavelength_nm: int) -> LayerStack:
+    anatomy = _ANATOMY_REGISTRY[signature]
     key = str(int(wavelength_nm))
     names: list[str] = []
     boundaries = [0.0]

@@ -2,8 +2,9 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import type { IterationRecord } from "../types";
 
-const HEIGHT = 230;
 const MARGIN = { top: 14, right: 14, bottom: 24, left: 34 };
+const CHART_HEIGHT = 260;
+const THERMAL_LIMIT_C = 1.0;
 
 interface EvolutionChartProps {
   iterations: IterationRecord[];
@@ -17,7 +18,8 @@ export default function EvolutionChart({
   onSelect,
 }: EvolutionChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
+  const [size, setSize] = useState({ width: 0 });
+  const [hoveredIteration, setHoveredIteration] = useState<number | null>(null);
   const gradientId = useId().replace(/:/g, "");
 
   useEffect(() => {
@@ -25,19 +27,26 @@ export default function EvolutionChart({
     if (!element) return;
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      if (entry) setWidth(Math.floor(entry.contentRect.width));
+      if (!entry) return;
+      const width = Math.floor(entry.contentRect.width);
+      setSize((previous) => (previous.width === width ? previous : { width }));
     });
     observer.observe(element);
-    setWidth(Math.floor(element.clientWidth));
+    setSize({ width: Math.floor(element.clientWidth) });
     return () => observer.disconnect();
   }, []);
 
+  const width = size.width;
+  const height = CHART_HEIGHT;
+
   const points = iterations.filter(
-    (record): record is IterationRecord & { metrics: NonNullable<IterationRecord["metrics"]> } =>
-      record.metrics !== null,
+    (record): record is IterationRecord & {
+      metrics: NonNullable<IterationRecord["metrics"]>;
+    } => record.metrics !== null,
   );
   const baselineScore =
-    iterations.find((record) => record.iteration === 0)?.metrics?.composite_score ?? 0;
+    iterations.find((record) => record.iteration === 0)?.metrics
+      ?.composite_score ?? 0;
   const bestPoint = points.reduce<IterationRecord | null>(
     (best, record) =>
       best === null ||
@@ -51,16 +60,22 @@ export default function EvolutionChart({
     (maximum, record) => Math.max(maximum, record.iteration),
     1,
   );
+  const hasUnsafe = points.some(
+    (record) => record.metrics.peak_delta_t_c > THERMAL_LIMIT_C,
+  );
 
   const plotWidth = Math.max(width - MARGIN.left - MARGIN.right, 0);
-  const plotHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
+  const plotHeight = Math.max(height - MARGIN.top - MARGIN.bottom, 0);
   const xFor = (iteration: number) =>
     MARGIN.left + (iteration / Math.max(maxIteration, 1)) * plotWidth;
   const yFor = (score: number) =>
     MARGIN.top + (1 - Math.min(Math.max(score, 0), 100) / 100) * plotHeight;
 
   const linePoints = points
-    .map((record) => `${xFor(record.iteration).toFixed(1)},${yFor(record.metrics.composite_score).toFixed(1)}`)
+    .map(
+      (record) =>
+        `${xFor(record.iteration).toFixed(1)},${yFor(record.metrics.composite_score).toFixed(1)}`,
+    )
     .join(" ");
   const areaPath =
     points.length > 0
@@ -70,6 +85,12 @@ export default function EvolutionChart({
       : "";
 
   const xLabelStride = Math.max(1, Math.ceil((maxIteration + 1) / 8));
+  const hoveredRecord =
+    hoveredIteration === null
+      ? null
+      : (points.find((record) => record.iteration === hoveredIteration) ??
+        null);
+  const tooltipWidth = 150;
 
   return (
     <section className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-panel p-4">
@@ -82,6 +103,12 @@ export default function EvolutionChart({
             <span className="h-px w-4 border-t border-dashed border-muted" />
             Baseline {baselineScore.toFixed(2)}
           </span>
+          {hasUnsafe && (
+            <span className="flex items-center gap-1.5">
+              <span className="size-2 rounded-full border border-crimson" />
+              ΔT &gt; {THERMAL_LIMIT_C.toFixed(1)} °C
+            </span>
+          )}
           {bestPoint?.metrics && iterations.length > 1 && (
             <button
               type="button"
@@ -97,12 +124,16 @@ export default function EvolutionChart({
         </div>
       </div>
 
-      <div ref={containerRef} className="w-full">
+      <div
+        ref={containerRef}
+        className="relative h-[260px] w-full"
+      >
         {width > 0 && (
           <svg
+            className="absolute inset-0 block"
             width={width}
-            height={HEIGHT}
-            viewBox={`0 0 ${width} ${HEIGHT}`}
+            height={height}
+            viewBox={`0 0 ${width} ${height}`}
             aria-label="Composite score by iteration"
           >
             <defs>
@@ -164,6 +195,9 @@ export default function EvolutionChart({
               const score = record.metrics.composite_score;
               const isSelected = record.iteration === selectedIteration;
               const isBest = bestPoint?.iteration === record.iteration;
+              const isHovered = record.iteration === hoveredIteration;
+              const unsafe =
+                record.metrics.peak_delta_t_c > THERMAL_LIMIT_C;
               const color = isBest ? "#10B981" : "#38BDF8";
               return (
                 <g
@@ -172,6 +206,10 @@ export default function EvolutionChart({
                   tabIndex={0}
                   className="cursor-pointer"
                   onClick={() => onSelect(record.iteration)}
+                  onMouseEnter={() => setHoveredIteration(record.iteration)}
+                  onMouseLeave={() => setHoveredIteration(null)}
+                  onFocus={() => setHoveredIteration(record.iteration)}
+                  onBlur={() => setHoveredIteration(null)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
@@ -179,9 +217,6 @@ export default function EvolutionChart({
                     }
                   }}
                 >
-                  <title>
-                    Iteration {record.iteration} · score {score.toFixed(2)}
-                  </title>
                   <circle
                     cx={xFor(record.iteration)}
                     cy={yFor(score)}
@@ -199,13 +234,24 @@ export default function EvolutionChart({
                       opacity={0.8}
                     />
                   )}
+                  {isHovered && (
+                    <circle
+                      cx={xFor(record.iteration)}
+                      cy={yFor(score)}
+                      r={8}
+                      fill="none"
+                      stroke="#8B9BB4"
+                      strokeWidth={1}
+                      opacity={0.6}
+                    />
+                  )}
                   <circle
                     cx={xFor(record.iteration)}
                     cy={yFor(score)}
-                    r={isBest ? 4 : 3}
-                    fill={color}
-                    stroke="#07090E"
-                    strokeWidth={1}
+                    r={isBest ? 4 : 3.5}
+                    fill={unsafe ? "#07090E" : color}
+                    stroke={unsafe ? "#F43F5E" : "#07090E"}
+                    strokeWidth={unsafe ? 1.5 : 1}
                   />
                 </g>
               );
@@ -217,7 +263,7 @@ export default function EvolutionChart({
                 <text
                   key={record.iteration}
                   x={xFor(record.iteration)}
-                  y={HEIGHT - 8}
+                  y={height - 8}
                   textAnchor="middle"
                   fill="#8B9BB4"
                   fontSize={9}
@@ -228,6 +274,33 @@ export default function EvolutionChart({
               ))}
           </svg>
         )}
+
+        {hoveredRecord?.metrics && (
+          <div
+            className="pointer-events-none absolute z-10 flex w-[150px] flex-col gap-0.5 rounded-md border border-hairline bg-panel/95 px-2 py-1.5 font-mono text-[10px] tabular-nums shadow-xl backdrop-blur"
+            style={{
+              left: Math.min(
+                Math.max(
+                  xFor(hoveredRecord.iteration),
+                  tooltipWidth / 2 + 4,
+                ),
+                width - tooltipWidth / 2 - 4,
+              ),
+              top: Math.max(yFor(hoveredRecord.metrics.composite_score) - 10, 52),
+              transform: "translate(-50%, -100%)",
+            }}
+          >
+            <span className="text-foreground">
+              Iter {String(hoveredRecord.iteration).padStart(2, "0")} ·{" "}
+              {hoveredRecord.metrics.composite_score.toFixed(2)}
+            </span>
+            <span className="text-muted">
+              Fid {(hoveredRecord.metrics.target_fidelity * 100).toFixed(1)}% ·
+              ΔT {hoveredRecord.metrics.peak_delta_t_c.toFixed(2)} °C
+            </span>
+          </div>
+        )}
+
         {points.length === 0 && (
           <div className="grid h-40 place-items-center text-xs text-muted">
             No scored iterations yet

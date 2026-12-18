@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-12T17:45:12.449419+00:00",
+  "generated_at": "2026-12-18T09:27:27.438930+00:00",
   "limit": 50,
   "queries": {
     "optogenetics": "optogenetics AND OPEN_ACCESS:Y AND HAS_FT:Y",
@@ -11,17 +11,8 @@
   "paper_count": 14,
   "downloaded_count": 14,
   "fallback_count": 0,
-  "failed": [
-    {
-      "pmcid": "PMC3793847",
-      "error": "full text unavailable"
-    },
-    {
-      "pmcid": "PMC3943671",
-      "error": "full text unavailable"
-    }
-  ],
-  "truncated": true,
+  "failed": [],
+  "truncated": false,
   "total_tokens": 401497,
   "papers": [
     {

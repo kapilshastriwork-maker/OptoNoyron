@@ -12,6 +12,7 @@ import {
 } from "./api";
 import BrainDepthCanvas from "./components/BrainDepthCanvas";
 import ContextMeter from "./components/ContextMeter";
+import ActiveProtocolCard from "./components/ActiveProtocolCard";
 import EvolutionChart from "./components/EvolutionChart";
 import ExportDrawer from "./components/ExportDrawer";
 import HeaderBar, { TARGET_CHALLENGES } from "./components/HeaderBar";
@@ -127,6 +128,7 @@ export default function App() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [challengeId, setChallengeId] = useState(TARGET_CHALLENGES[0].id);
   const [iterationCount, setIterationCount] = useState(10);
+  const [robustnessMode, setRobustnessMode] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [activeStep, setActiveStep] = useState<string | null>(null);
@@ -280,7 +282,11 @@ export default function App() {
       TARGET_CHALLENGES.find((item) => item.id === challengeId) ??
       TARGET_CHALLENGES[0];
     try {
-      const { run_id } = await startLoop(iterationCount, challenge.goal);
+      const { run_id } = await startLoop(
+        iterationCount,
+        challenge.goal,
+        robustnessMode,
+      );
       activeRunIdRef.current = run_id;
       setActiveRunId(run_id);
       setRunning(true);
@@ -301,7 +307,7 @@ export default function App() {
     } catch (error) {
       setBanner(`Could not start discovery loop: ${errorMessage(error)}`);
     }
-  }, [challengeId, handleStreamEvent, healthData, iterationCount]);
+  }, [challengeId, handleStreamEvent, healthData, iterationCount, robustnessMode]);
 
   const handleStop = useCallback(async () => {
     const runId = activeRunIdRef.current;
@@ -370,6 +376,18 @@ export default function App() {
     [displayIterations, selectedIteration],
   );
 
+  const baselineRecord = useMemo(
+    () => displayIterations.find((record) => record.iteration === 0) ?? null,
+    [displayIterations],
+  );
+
+  const previousRecord = useMemo(() => {
+    const earlier = displayIterations.filter(
+      (record) => record.iteration < selectedIteration && record.metrics !== null,
+    );
+    return earlier.length > 0 ? earlier[earlier.length - 1] : null;
+  }, [displayIterations, selectedIteration]);
+
   const exportRunId = selectedRunId ?? activeRunId ?? "baseline";
 
   const openExport = useCallback(
@@ -389,6 +407,8 @@ export default function App() {
         selectedRunId={selectedRunId}
         challengeId={challengeId}
         iterations={iterationCount}
+        robustnessMode={robustnessMode}
+        onRobustnessChange={setRobustnessMode}
         running={running}
         activeStep={activeStep}
         onChallengeChange={setChallengeId}
@@ -408,26 +428,29 @@ export default function App() {
           <ErrorBanner message={banner} onDismiss={() => setBanner(null)} />
         )}
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="min-w-0 lg:col-span-7">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+          <div className="flex min-w-0 flex-col gap-4 lg:col-span-7">
             <BrainDepthCanvas iteration={selectedRecord} />
+            <SignalPlots iteration={selectedRecord} />
           </div>
-          <div className="min-w-0 lg:col-span-5">
+
+          <div className="flex min-w-0 flex-col gap-4 lg:col-span-5">
             <ContextMeter
               corpusStatus={corpusStatus}
               iterations={displayIterations}
             />
-          </div>
-          <div className="min-w-0 lg:col-span-7">
-            <SignalPlots iteration={selectedRecord} />
-          </div>
-          <div className="min-w-0 lg:col-span-5">
+            <ActiveProtocolCard
+              iteration={selectedRecord}
+              baseline={baselineRecord}
+              previous={previousRecord}
+            />
             <EvolutionChart
               iterations={displayIterations}
               selectedIteration={selectedIteration}
               onSelect={setSelectedIteration}
             />
           </div>
+
           <div className="min-w-0 lg:col-span-12">
             <IterationFeed
               iterations={displayIterations}

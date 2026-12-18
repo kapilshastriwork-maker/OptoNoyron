@@ -25,7 +25,7 @@ from app.loop_engine import (
     request_stop,
     start_run,
 )
-from app.sandbox.runner import run_baseline
+from app.sandbox.runner import evaluate_protocol, run_baseline
 
 
 @asynccontextmanager
@@ -106,6 +106,7 @@ def corpus_status() -> dict:
 class LoopStartRequest(BaseModel):
     iterations: int = 10
     target_goal: str = DEFAULT_TARGET_GOAL
+    robustness_mode: bool = False
 
 
 @app.post("/api/loop/start")
@@ -113,7 +114,11 @@ async def loop_start(request: LoopStartRequest) -> dict:
     if not settings.subq_api_key:
         raise HTTPException(status_code=400, detail="SUBQ_API_KEY is not configured")
     iterations = max(1, min(50, request.iterations))
-    run_id = await start_run(iterations=iterations, target_goal=request.target_goal)
+    run_id = await start_run(
+        iterations=iterations,
+        target_goal=request.target_goal,
+        robustness_mode=request.robustness_mode,
+    )
     return {"run_id": run_id}
 
 
@@ -161,6 +166,40 @@ def run_detail(run_id: str) -> dict:
     return data
 
 
+PROTOCOL_KEYS = (
+    "opsin",
+    "wavelength_nm",
+    "power_mw",
+    "frequency_hz",
+    "duty_cycle",
+    "pulse_pattern",
+    "target_cell_type",
+    "target_depth_mm",
+    "fiber_radius_mm",
+    "secondary_recovery_pulse",
+    "duration_ms",
+)
+
+
+def _enrich_export_record(record: dict) -> dict:
+    if record.get("cohort") is not None:
+        return record
+    proposal = record.get("proposal")
+    if not isinstance(proposal, dict):
+        return record
+    protocol = {key: proposal[key] for key in PROTOCOL_KEYS if key in proposal}
+    protocol.setdefault("target_depth_mm", 12.65)
+    try:
+        simulation = evaluate_protocol(protocol)
+    except Exception:
+        return record
+    return {
+        **record,
+        "cohort": simulation.get("cohort"),
+        "hardware_safety": simulation.get("hardware_safety"),
+    }
+
+
 def _export_iteration(run_id: str, iter_num: int) -> tuple[dict, dict | None]:
     if run_id == "baseline":
         if iter_num != 0:
@@ -181,7 +220,9 @@ def _export_iteration(run_id: str, iter_num: int) -> tuple[dict, dict | None]:
         (item for item in iterations if int(item.get("iteration", -1)) == 0),
         None,
     )
-    return record, baseline
+    return _enrich_export_record(record), (
+        _enrich_export_record(baseline) if baseline is not None else None
+    )
 
 
 def _export_response(content: str, media_type: str, filename: str) -> Response:

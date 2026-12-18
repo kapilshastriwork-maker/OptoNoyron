@@ -77,28 +77,30 @@ def test_protocol_markdown_sections(
     assert "CaMKIIa" in text
     assert "+1.0 C" in text
     assert "n = 8" in text
+    assert "## 5. Hardware Requirements & Safety" in text
+    assert "## 6. Five-Patient Robustness & Sensitivity Report" in text
+    assert "| Patient | Target depth (mm) |" in text
+    assert "photocycle_scaled_surrogate" in text
+    assert "ANSI skin status" in text
 
 
 def test_waveform_csv_rows_and_bounds(candidate_record: dict) -> None:
     text = generate_waveform_csv(candidate_record)
     rows = list(csv.reader(io.StringIO(text)))
-    assert rows[0] == [
-        "time_ms",
-        "primary_intensity_norm",
-        "recovery_intensity_norm",
-    ]
+    assert rows[0] == ["time_ms", "primary_mw", "recovery_mw"]
     data = rows[1:]
     duration = int(candidate_record["proposal"]["duration_ms"])
+    power = float(candidate_record["proposal"]["power_mw"])
     assert len(data) == duration + 1
     times = [float(row[0]) for row in data]
     primary = [float(row[1]) for row in data]
     recovery = [float(row[2]) for row in data]
     assert times[0] == 0.0
     assert times[-1] == duration
-    assert all(0.0 <= value <= 1.0 for value in primary + recovery)
+    assert all(0.0 <= value <= power for value in primary + recovery)
     assert min(primary) == 0.0
-    assert max(primary) == 1.0
-    assert max(recovery) == pytest.approx(0.25)
+    assert max(primary) == pytest.approx(power)
+    assert max(recovery) == pytest.approx(0.25 * power)
     assert all(value == 0.0 for value in primary[:100])
 
 
@@ -122,9 +124,7 @@ def test_baseline_export_endpoints(client: TestClient) -> None:
     waveform = client.get("/api/runs/baseline/export/0/waveform.csv")
     assert waveform.status_code == 200
     assert waveform.headers["content-type"].startswith("text/csv")
-    assert waveform.text.splitlines()[0] == (
-        "time_ms,primary_intensity_norm,recovery_intensity_norm"
-    )
+    assert waveform.text.splitlines()[0] == ("time_ms,primary_mw,recovery_mw")
 
     driver = client.get("/api/runs/baseline/export/0/driver.ino")
     assert driver.status_code == 200
