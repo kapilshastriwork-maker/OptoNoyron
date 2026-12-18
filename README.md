@@ -4,7 +4,7 @@
 research challenge into a simulated, scored and physically exportable optogenetics
 experiment.
 
-SubQ Savant 4M context window LLM reasons over a 4M-token context, proposes a protocol, the deterministic
+SubQ Savant reasons over a 4M-token context, proposes a protocol, the deterministic
 sandbox simulates light transport, heating, opsin kinetics and a human cortical
 microcircuit, and the result is compiled into a wet-lab protocol, a waveform CSV and a
 ready-to-flash Arduino driver.
